@@ -445,8 +445,12 @@ const tests = [
   async function clockTimeout() {
     reset(START_AFTER_E4, 2, { baseTime: 180, clocks: [180, 1] });
     run("startClockLoop()");
-    await sleep(1400);
-    const s = state();
+    // Browsers slow timers down in background tabs, so wait for the result, not a fixed time.
+    let s = state();
+    for (let i = 0; i < 24 && s.winner === 0; i++) {
+      await sleep(500);
+      s = state();
+    }
     eq("black running out of time gives White the win", s.winner, 1);
     eq("timeout reason", s.endReason, "on time");
     run("if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }");
