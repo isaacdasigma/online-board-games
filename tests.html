@@ -266,6 +266,121 @@ const tests = [
     eq("pinned black knight has no legal moves", state().targets.length, 0);
   },
 
+  async function pinnedPieceDots() {
+    reset("4k3/4n3/8/8/8/8/8/4R1K1 b - - 0 1", 2);
+    click("e7");
+    eq("pinned black knight shows no dots", state().targets, []);
+
+    reset("4k3/4r3/8/8/8/8/8/4R1K1 b - - 0 1", 2);
+    click("e7");
+    eq("pinned black rook shows dots on the pin line only", state().targets.sort(), ["e1", "e2", "e3", "e4", "e5", "e6"]);
+
+    reset("4K3/4N3/8/8/8/8/8/4r1k1 w - - 0 1", 1);
+    click("e7");
+    eq("pinned white knight shows no dots either", state().targets, []);
+  },
+
+  async function inCheckDots() {
+    // Black king e8 is checked by the white rook on a8.
+    reset("R3k3/8/8/8/8/8/8/4K2r b - - 0 1", 2);
+    click("h1");
+    eq("black rook that cannot answer the check shows no dots", state().targets, []);
+    click("e8");
+    eq("black king while in check only shows safe squares", state().targets.sort(), ["d7", "e7", "f7"]);
+
+    reset("R3k3/8/8/8/8/8/8/3r3K b - - 0 1", 2);
+    click("d1");
+    eq("black rook while in check only shows the blocking square", state().targets.sort(), ["d8"]);
+
+    reset("3R4/8/8/8/8/8/8/r3K2k w - - 0 1", 1);
+    click("d8");
+    eq("same dot rule for White while in check", state().targets.sort(), ["d1"]);
+  },
+
+  async function kingNextToEnemyDots() {
+    // White knight g6 attacks e7 and f8, so the black king may not go there.
+    reset("4k3/8/6N1/8/8/8/8/4K3 b - - 0 1", 2);
+    click("e8");
+    eq("black king next to an enemy knight has no dot on attacked squares", state().targets.sort(), ["d7", "d8", "f7"]);
+
+    // Mirror for White: black knight g3 attacks e2 and f1.
+    reset("4k3/8/8/8/8/6n1/8/4K3 w - - 0 1", 1);
+    click("e1");
+    eq("white king next to an enemy knight has no dot on attacked squares", state().targets.sort(), ["d1", "d2", "f2"]);
+  },
+
+  async function moveLeavingKingInCheck() {
+    // Black pawn g4 may capture f3 en passant, but that removes the white pawn on f4
+    // and opens the white rook a4 onto the black king h4.
+    reset("7K/8/8/8/R4Ppk/8/8/8 b - f3 0 1", 2);
+    click("g4");
+    eq("no dot on the en passant square that would expose the black king", state().targets.sort(), ["g3"]);
+    const before = state().fen;
+    eq("that illegal en passant is rejected if it arrives anyway", run("Boolean(executeMove({ from: 'g4', to: 'f3' }, 2, false))"), false);
+    eq("the position did not change", state().fen, before);
+
+    reset("8/8/8/r4pPK/8/8/8/7k w - f6 0 1", 1);
+    click("g5");
+    eq("same rule for White on en passant", state().targets.sort(), ["g6"]);
+    eq("white illegal en passant is rejected too", run("Boolean(executeMove({ from: 'g5', to: 'f6' }, 1, false))"), false);
+  },
+
+  async function dotsOnlyOnYourTurn() {
+    reset("4k3/4n3/8/8/8/8/8/4K3 b - - 0 1", 2);
+    click("e7");
+    check("dots are shown for Black on move", state().targets.length > 0);
+    run("winner = 1; renderAll()");
+    eq("dots are hidden after the game ends", state().targets, []);
+    eq("selection is cleared after the game ends", state().selected, null);
+
+    reset("4k3/4n3/8/8/8/8/8/4K3 b - - 0 1", 2);
+    click("e7");
+    run("mySide = 1; renderAll()");
+    eq("dots are hidden when it is not your turn", state().targets, []);
+  },
+
+  async function botUsesTheSameRule() {
+    reset("7K/8/8/8/R4Ppk/8/8/8 b - f3 0 1", 2);
+    const forPawn = JSON.parse(run(`JSON.stringify(BoardHubLogic.legalMoves(chess).filter(function (m) { return m.from === 'g4'; }).map(function (m) { return m.to; }))`));
+    eq("bot move list has no illegal en passant for Black", forPawn, ["g3"]);
+    const botPicks = JSON.parse(run(`JSON.stringify(BoardHubLogic.rankBotMoves(chess, 2, 1).map(function (m) { return m.from + m.to; }))`));
+    check("bot never picks the illegal en passant", botPicks.indexOf("g4f3") === -1, JSON.stringify(botPicks));
+    check("bot still has legal moves to pick", botPicks.length > 0);
+
+    reset("4k3/4n3/8/8/8/8/8/4R1K1 b - - 0 1", 2);
+    const botMoves = JSON.parse(run(`JSON.stringify(BoardHubLogic.rankBotMoves(chess, 2, 1).map(function (m) { return m.from + m.to; }))`));
+    check("bot never plays a pinned piece", botMoves.every(m => m.indexOf("e7") !== 0), JSON.stringify(botMoves));
+
+    // The dots and the bot must agree, for both colours.
+    for (const [fen, side, square] of [
+      ["4k3/8/6N1/8/8/8/8/4K3 b - - 0 1", 2, "e8"],
+      ["4k3/8/8/8/8/6n1/8/4K3 w - - 0 1", 1, "e1"]
+    ]) {
+      reset(fen, side);
+      click(square);
+      const dots = state().targets.slice().sort();
+      const botList = JSON.parse(run(`JSON.stringify(BoardHubLogic.legalMoves(chess).filter(function (m) { return m.from === ${JSON.stringify(square)}; }).map(function (m) { return m.to; }).sort())`));
+      eq(`dots for ${side === 1 ? "White" : "Black"} on ${square} match the shared legal list`, dots, botList);
+    }
+  },
+
+  async function checkHighlight() {
+    const indexToSquare = (side, idx) => BoardHubLogic.layoutSquare(side, Math.floor(idx / 8), idx % 8);
+    const checkIndex = () => run(`(function () {
+      var cells = document.querySelectorAll("#board .sq");
+      for (var i = 0; i < cells.length; i++) if (cells[i].classList.contains("check")) return i;
+      return -1;
+    })()`);
+
+    reset("R3k3/8/8/8/8/8/8/4K2r b - - 0 1", 2);
+    eq("only one check highlight is drawn", state().checkSquares, 1);
+    eq("the check highlight is on the black king", indexToSquare(2, checkIndex()), "e8");
+
+    reset("r3K3/8/8/8/8/8/8/4k2R w - - 0 1", 1);
+    eq("only one check highlight is drawn for White", state().checkSquares, 1);
+    eq("the check highlight is on the white king", indexToSquare(1, checkIndex()), "e8");
+  },
+
   async function boardFlip() {
     reset(START_AFTER_E4, 2);
     const sel = JSON.parse(run(`(function () {

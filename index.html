@@ -3116,6 +3116,9 @@ function executeMove(mv, side, triggerNextBot) {
   if (winner !== 0 || getCurrentTurn() !== side) return false;
 
   if (gameType === "chess") {
+    // Same rule for every path (own click, guest move over the network, bot):
+    // never apply a move that leaves the mover's own king attacked.
+    if (BoardHubLogic.leavesKingAttacked(chess, mv)) return false;
     const res = chess.move(mv);
     if (!res) return false;
     lastMove = [res.from, res.to];
@@ -3210,7 +3213,7 @@ function runBotTurn(botSide, reqMatchId) {
   const lvl = parseInt(choice, 10) || 3;
 
   if (gameType === "chess") {
-    const moves = chess.moves({ verbose: true });
+    const moves = BoardHubLogic.legalMoves(chess);
     if (!moves.length) return;
 
     if (mode === "spectate" && moveLog.length < 2) {
@@ -3226,11 +3229,19 @@ function runBotTurn(botSide, reqMatchId) {
       const depthMap = { 1: 3, 2: 7, 3: 11, 4: 15 };
       sfCallback = (uci) => {
         if (reqMatchId !== currentMatchId || winner !== 0) return;
-        executeMove({
+        const applied = executeMove({
           from: uci.slice(0, 2),
           to: uci.slice(2, 4),
           promotion: uci[4] || "q"
         }, botSide, false);
+        if (!applied) {
+          // The engine sent a move the rules reject: play a checked legal move instead.
+          const legal = BoardHubLogic.rankBotMoves(chess, botSide, 1);
+          if (legal.length) {
+            const pick = legal[Math.floor(Math.random() * legal.length)];
+            executeMove({ from: pick.from, to: pick.to, promotion: pick.promotion || "q" }, botSide, false);
+          }
+        }
       };
       sfWorker.postMessage(`setoption name Skill Level value ${skillMap[lvl]}`);
       sfWorker.postMessage(`position fen ${chess.fen()}`);
@@ -3456,6 +3467,12 @@ function renderBoard() {
   const bd = document.getElementById("board");
   bd.innerHTML = "";
 
+  // Move dots belong to the player who is on move in a live game only.
+  if (winner !== 0 || getCurrentTurn() !== mySide) {
+    selected = null;
+    legalTargets = [];
+  }
+
   if (gameType === "c4") {
     bd.style.gridTemplateColumns = "repeat(7, 1fr)";
     bd.style.gridTemplateRows = "repeat(6, 1fr)";
@@ -3573,7 +3590,8 @@ function onChessSquareClick(sqName, piece) {
 
   if (piece && piece.color === myColor) {
     selected = sqName;
-    legalTargets = chess.moves({ square: sqName, verbose: true });
+    // Same strict rule for White and Black: only moves that keep the own king safe.
+    legalTargets = BoardHubLogic.legalMovesFrom(chess, sqName);
   } else {
     selected = null;
     legalTargets = [];

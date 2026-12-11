@@ -122,9 +122,41 @@
     return best;
   }
 
+  /* ---- One legality rule for the dots, the bot and every applied move ----
+     A move is legal only when the mover's own king is not attacked afterwards.
+     The check plays the move on a copy, then asks the same board with the mover
+     to move again, so in_check() answers "is MY king attacked?". The castling and
+     en passant fields are cleared for that question, they cannot change attacks. */
+  function leavesKingAttacked(chess, move) {
+    // The chess.js build from the CDN is global, so the probe uses it directly.
+    const Ctor = root.Chess;
+    if (!Ctor) return false;
+    const probe = new Ctor();
+    if (!probe.load(chess.fen())) return false;
+    const side = probe.turn();
+    if (!probe.move({ from: move.from, to: move.to, promotion: move.promotion })) return false;
+    const fields = probe.fen().split(" ");
+    fields[1] = side;
+    fields[2] = "-";
+    fields[3] = "-";
+    const check = new Ctor();
+    if (!check.load(fields.join(" "))) return false;
+    return check.in_check();
+  }
+
+  /* Every legal move for the side to move, with the rule above applied. */
+  function legalMoves(chess) {
+    return chess.moves({ verbose: true }).filter((m) => !leavesKingAttacked(chess, m));
+  }
+
+  /* Legal moves from one square, for the move dots. Same rule for White and Black. */
+  function legalMovesFrom(chess, square) {
+    return legalMoves(chess).filter((m) => m.from === square);
+  }
+
   /* Best candidate moves for one side. Black minimises the White score, White maximises it. */
   function rankBotMoves(chess, side, depth) {
-    const moves = chess.moves({ verbose: true });
+    const moves = legalMoves(chess);
     if (!moves.length) return [];
     const maximize = sideToColor(side) === "w";
     let bestScore = maximize ? -Infinity : Infinity;
@@ -156,6 +188,9 @@
     clockView,
     moveLogRows,
     evaluatePosition,
+    leavesKingAttacked,
+    legalMoves,
+    legalMovesFrom,
     rankBotMoves
   };
 
