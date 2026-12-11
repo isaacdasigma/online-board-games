@@ -27,10 +27,12 @@
   <p class="hint">These tests drive the real app (index.html) in a hidden iframe, exactly as a player would. Open this file from the site root.</p>
   <div id="summary" class="running" data-result="running">Running...</div>
   <ol id="results"></ol>
-  <iframe id="app" src="index.html" title="BoardHub app under test"></iframe>
+  <iframe id="app" title="BoardHub app under test"></iframe>
 
 <script>
 const appFrame = document.getElementById("app");
+// Load the app without the browser cache, so the tests always run the deployed code.
+appFrame.src = "index.html?v=" + Date.now();
 const summaryEl = document.getElementById("summary");
 const listEl = document.getElementById("results");
 const results = [];
