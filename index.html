@@ -598,6 +598,42 @@
       padding: 8px 10px;
       border-radius: 8px;
     }
+
+    /* ADMIN FUN: cosmetic only, never changes the board, clocks or result */
+    #board.party .sq.light { animation: bh-party-light 5s linear infinite; }
+    #board.party .sq.dark { animation: bh-party-dark 5s linear infinite; }
+    @keyframes bh-party-light {
+      0% { background-color: #ffe4e6; } 25% { background-color: #fef9c3; }
+      50% { background-color: #ccfbf1; } 75% { background-color: #e0e7ff; }
+      100% { background-color: #ffe4e6; }
+    }
+    @keyframes bh-party-dark {
+      0% { background-color: #9f1239; } 25% { background-color: #a16207; }
+      50% { background-color: #0f766e; } 75% { background-color: #4338ca; }
+      100% { background-color: #9f1239; }
+    }
+    .board-frame.dramatic-zoom { animation: bh-dramatic-zoom 1.3s ease-in-out; }
+    @keyframes bh-dramatic-zoom {
+      0% { transform: scale(1); } 30% { transform: scale(1.07); }
+      60% { transform: scale(1.03); } 100% { transform: scale(1); }
+    }
+    #confettiLayer {
+      position: fixed; inset: 0; z-index: 60; overflow: hidden;
+      pointer-events: none;
+    }
+    .confetti-bit {
+      position: absolute; top: -16px; width: 9px; height: 14px;
+      border-radius: 2px; animation-name: bh-confetti-fall;
+      animation-timing-function: linear; animation-fill-mode: forwards;
+    }
+    @keyframes bh-confetti-fall {
+      0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(105vh) rotate(720deg); opacity: 0.85; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #board.party .sq.light, #board.party .sq.dark,
+      .board-frame.dramatic-zoom, .confetti-bit { animation: none !important; }
+    }
   </style>
 </head>
 <body>
@@ -816,6 +852,7 @@
   </div>
 </div>
 
+<script src="js/board-logic.js"></script>
 <script>
 // ==========================================
 // 0. SECRET OP ADMIN PASSWORD (CHANGE THIS!)
@@ -939,6 +976,27 @@ function playSound(type) {
     gain.gain.setValueAtTime(0.08, now);
     gain.gain.exponentialRampToValueAtTime(0.005, now + 0.07);
     osc.start(now); osc.stop(now + 0.07);
+  }
+}
+
+// Admin fun command /honk: a cartoon horn, slightly detuned on purpose.
+function playHorn() {
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  const now = audioCtx.currentTime;
+  for (const freq of [196, 247, 294]) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.linearRampToValueAtTime(freq * 1.05, now + 0.14);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.07, now + 0.03);
+    gain.gain.setValueAtTime(0.07, now + 0.3);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.52);
   }
 }
 
@@ -1782,6 +1840,111 @@ function renderChatFeed() {
   box.scrollTop = box.scrollHeight;
 }
 
+// ---- Admin fun commands (/party, /confetti, /taunt, /honk, /zoom, /drama) ----
+// Cosmetic only: they never change the position, the clocks, the move order or the result.
+const FUN_TAUNTS = [
+  "I have seen stronger openings in a snack drawer.",
+  "Your pieces are asking about a transfer.",
+  "That move had confidence. Shame about the accuracy.",
+  "The board says: bring snacks next time.",
+  "Someone tell the pawns the plan changed.",
+  "Bold. Historic, even."
+];
+
+const FUN_DRAMA_LINES = [
+  "{move}. The commentators are on their feet, and one of them has fainted.",
+  "{move}. A hush falls over the arena. A chair creaks. History is unimpressed.",
+  "{move}. Somewhere a grandmaster whispers \"unusual\" and closes the laptop.",
+  "{move}. The clock ticks ominously, as clocks do.",
+  "{move}. The pawns are nodding. The knights are not."
+];
+
+let partyThemeOn = false;
+let confettiArmed = false;
+
+function funAnnounce(text) {
+  const channel = chatHistory[activeChatTab] ? activeChatTab : "world";
+  appendChatMessage(channel, { announce: true, text });
+}
+
+function setPartyTheme(on) {
+  partyThemeOn = Boolean(on);
+  const boardEl = document.getElementById("board");
+  if (boardEl) boardEl.classList.toggle("party", partyThemeOn);
+}
+
+function fireConfetti() {
+  const old = document.getElementById("confettiLayer");
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+  const layer = document.createElement("div");
+  layer.id = "confettiLayer";
+  const colours = ["#f43f5e", "#fbbf24", "#22d3ee", "#a78bfa", "#34d399", "#f97316"];
+  for (let i = 0; i < 48; i++) {
+    const bit = document.createElement("span");
+    bit.className = "confetti-bit";
+    bit.style.left = (Math.random() * 100).toFixed(2) + "%";
+    bit.style.background = colours[i % colours.length];
+    bit.style.animationDuration = (1.8 + Math.random() * 1.4).toFixed(2) + "s";
+    bit.style.animationDelay = (Math.random() * 0.5).toFixed(2) + "s";
+    layer.appendChild(bit);
+  }
+  document.body.appendChild(layer);
+  setTimeout(() => {
+    if (layer.parentNode) layer.parentNode.removeChild(layer);
+  }, 3800);
+}
+
+function dramaticZoom() {
+  const frame = document.querySelector(".board-frame");
+  if (!frame) return;
+  frame.classList.remove("dramatic-zoom");
+  void frame.offsetWidth;
+  frame.classList.add("dramatic-zoom");
+  setTimeout(() => frame.classList.remove("dramatic-zoom"), 1400);
+}
+
+function dramaticCommentaryLine() {
+  const lastSan = moveLog.length ? moveLog[moveLog.length - 1] : "";
+  if (!lastSan) return "The board is still. Nobody has dared to move yet.";
+  const line = FUN_DRAMA_LINES[Math.floor(Math.random() * FUN_DRAMA_LINES.length)];
+  return line.replace("{move}", lastSan);
+}
+
+function applyFunEffect(cmd, byName) {
+  const who = filterChatText(String(byName || "Admin")).slice(0, 16);
+  if (cmd === "party") {
+    const on = !partyThemeOn;
+    setPartyTheme(on);
+    funAnnounce(`[ADMIN FUN] ${who}: rainbow board ${on ? "ON" : "OFF"} for this game. Cosmetics only - same pieces, same clocks, same result.`);
+  } else if (cmd === "confetti") {
+    confettiArmed = true;
+    fireConfetti();
+    funAnnounce(`[ADMIN FUN] ${who} set off confetti. Cosmetics only - the position is unchanged.`);
+  } else if (cmd === "taunt") {
+    const line = FUN_TAUNTS[Math.floor(Math.random() * FUN_TAUNTS.length)];
+    funAnnounce(`[ADMIN FUN] ${who} taunts: "${line}" (canned line, no game effect)`);
+  } else if (cmd === "honk") {
+    playHorn();
+    funAnnounce(`[ADMIN FUN] ${who} honked the horn. Cosmetics only - nobody lost time.`);
+  } else if (cmd === "zoom") {
+    dramaticZoom();
+    funAnnounce(`[ADMIN FUN] ${who} added a dramatic zoom on the last move. Cosmetics only.`);
+  } else if (cmd === "drama") {
+    funAnnounce(`[ADMIN FUN] ${who} commentary: ${dramaticCommentaryLine()} (cosmetics only)`);
+  } else {
+    funAnnounce(`[ADMIN FUN] Unknown fun command "${cmd}". Type /help.`);
+    return false;
+  }
+  return true;
+}
+
+function runFunCommand(cmd) {
+  const applied = applyFunEffect(cmd, playerName);
+  if (applied && (mode === "host" || mode === "guest") && roomTopic) {
+    sendRoomMsg({ type: "fun", cmd, by: playerName });
+  }
+}
+
 function handleSlashCommand(raw) {
   const parts = raw.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
@@ -1814,6 +1977,12 @@ function handleSlashCommand(raw) {
       sys: true,
       text: "OP Commands: /gg · /clear · /clearlb · /kicklb <name> · /announce <msg> · /draw · /resetelo"
     });
+    appendChatMessage(activeChatTab, {
+      sys: true,
+      text: "Fun commands (cosmetic only, they never change the game): /party · /confetti · /taunt · /honk · /zoom · /drama"
+    });
+  } else if (cmd === "/party" || cmd === "/confetti" || cmd === "/taunt" || cmd === "/honk" || cmd === "/zoom" || cmd === "/drama") {
+    runFunCommand(cmd.slice(1));
   } else if (cmd === "/gg") {
     if (mode === "spectate") {
       finishMatch(1, "by OP command");
@@ -2167,7 +2336,7 @@ let chkTurn = 1;
 let c4Board = [];
 let c4Turn = 1;
 
-const PIECE_VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+const PIECE_VAL = BoardHubLogic.PIECE_VAL;
 
 function selectGame(g) {
   selectedGame = g;
@@ -2223,6 +2392,8 @@ function initMatch(gType, tSec, oppName, oppElo, side, botTitleOverride = null, 
     c4Board = Array.from({ length: 6 }, () => Array(7).fill(0));
   }
 
+  setPartyTheme(false);
+  confettiArmed = false;
   document.getElementById("btnSpectate").classList.toggle("spectate-active", mode === "spectate");
   document.getElementById("btnDraw").disabled = (mode === "bot" || mode === "spectate");
   document.getElementById("btnResign").disabled = (mode === "spectate");
@@ -2255,10 +2426,7 @@ function startClockLoop() {
 }
 
 function formatClock(sec) {
-  if (baseTime === 0) return "--:--";
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return BoardHubLogic.formatClock(sec, baseTime);
 }
 
 function finishMatch(winSide, reason) {
@@ -2267,6 +2435,7 @@ function finishMatch(winSide, reason) {
   endReason = reason;
   ratingDeltaText = applyRatedResult(winSide);
   playSound("end");
+  if (confettiArmed && reason === "by checkmate") fireConfetti();
   renderAll();
 }
 
@@ -2781,6 +2950,11 @@ function handleIncomingPacket(topic, payloadBuf) {
       }, true);
       return;
     }
+    // Admin fun command from the other player: cosmetic only.
+    if (msg.type === "fun" && msg.cmd) {
+      applyFunEffect(String(msg.cmd), String(msg.by || "Admin").slice(0, 16));
+      return;
+    }
 
     // Fallback: if guest_ready arrives in roomTopic before lobby accept
     if (searching && pendingInvite && msg.type === "guest_ready" && msg.sender === pendingInvite.peerId) {
@@ -2809,9 +2983,10 @@ function handleIncomingPacket(topic, payloadBuf) {
         }
         sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
       } else if (msg.type === "move") {
-        executeMove(msg.move, 2, true);
+        // The guest is always the other side, which is not always side 2 (rematch swaps sides).
+        executeMove(msg.move, BoardHubLogic.otherSide(mySide), true);
       } else if (msg.type === "resign") {
-        finishMatch(1, "by resignation");
+        finishMatch(mySide, "by resignation");
         syncToPeer();
       } else if (msg.type === "op_gg") {
         finishMatch(msg.winnerSide === 2 ? 2 : 1, "by OP command");
@@ -2893,6 +3068,8 @@ function applySync(p) {
   c4Turn = p.c4Turn;
   lastMove = p.lastMove;
   moveLog = p.moveLog;
+  selected = null;
+  legalTargets = [];
 
   if (p.winner !== 0 && winner === 0) {
     winner = p.winner;
@@ -2924,6 +3101,11 @@ function applySync(p) {
 function requestMove(mv) {
   if (mode === "spectate" || winner !== 0 || getCurrentTurn() !== mySide) return;
   if (mode === "guest") {
+    // The host owns the position, so the local board only changes when the sync arrives.
+    // Clear the local highlights now, so no stale dots or selection stay on the board.
+    selected = null;
+    legalTargets = [];
+    renderBoard();
     sendRoomMsg({ type: "move", move: mv });
   } else {
     executeMove(mv, mySide, true);
@@ -3055,21 +3237,9 @@ function runBotTurn(botSide, reqMatchId) {
       sfWorker.postMessage(`go depth ${depthMap[lvl]}`);
     } else {
       const depth = lvl >= 3 ? 2 : 1;
-      const isMax = (botSide === 1);
-      let bestScore = isMax ? -Infinity : Infinity;
-      let bestMoves = [];
-      for (const m of moves) {
-        chess.move(m);
-        const score = minimaxChess(depth - 1, -Infinity, Infinity, !isMax);
-        chess.undo();
-        if ((isMax && score > bestScore) || (!isMax && score < bestScore)) {
-          bestScore = score;
-          bestMoves = [m];
-        } else if (score === bestScore) {
-          bestMoves.push(m);
-        }
-      }
-      const pick = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+      const candidates = BoardHubLogic.rankBotMoves(chess, botSide, depth);
+      if (!candidates.length) return;
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
       executeMove({ from: pick.from, to: pick.to, promotion: pick.promotion || "q" }, botSide, false);
     }
   } else if (gameType === "checkers") {
@@ -3097,56 +3267,6 @@ function runBotTurn(botSide, reqMatchId) {
     }
     valid.sort((a, b) => Math.abs(3 - a) - Math.abs(3 - b));
     executeMove({ col: valid[0] }, botSide, false);
-  }
-}
-
-const PST_PAWN = [
-  [0,0,0,0,0,0,0,0],[50,50,50,50,50,50,50,50],[10,10,20,30,30,20,10,10],
-  [5,5,10,25,25,10,5,5],[0,0,0,20,20,0,0,0],[5,-5,-10,0,0,-10,-5,5],
-  [5,10,10,-20,-20,10,10,5],[0,0,0,0,0,0,0,0]
-];
-
-function evalChessBoard() {
-  if (chess.in_checkmate()) return chess.turn() === "w" ? -99999 : 99999;
-  if (chess.in_draw()) return 0;
-  let total = 0;
-  const b = chess.board();
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const p = b[r][c];
-      if (!p) continue;
-      let v = PIECE_VAL[p.type];
-      if (p.type === "p") v += p.color === "w" ? PST_PAWN[r][c] : PST_PAWN[7 - r][c];
-      else if (r >= 2 && r <= 5 && c >= 2 && c <= 5) v += 15;
-      total += p.color === "w" ? v : -v;
-    }
-  }
-  return total;
-}
-
-function minimaxChess(depth, alpha, beta, isMax) {
-  if (depth === 0 || chess.game_over()) return evalChessBoard();
-  const moves = chess.moves({ verbose: true });
-  if (isMax) {
-    let maxEval = -Infinity;
-    for (const m of moves) {
-      chess.move(m);
-      maxEval = Math.max(maxEval, minimaxChess(depth - 1, alpha, beta, false));
-      chess.undo();
-      alpha = Math.max(alpha, maxEval);
-      if (beta <= alpha) break;
-    }
-    return maxEval;
-  } else {
-    let minEval = Infinity;
-    for (const m of moves) {
-      chess.move(m);
-      minEval = Math.min(minEval, minimaxChess(depth - 1, alpha, beta, true));
-      chess.undo();
-      beta = Math.min(beta, minEval);
-      if (beta <= alpha) break;
-    }
-    return minEval;
   }
 }
 
@@ -3245,16 +3365,16 @@ function setBanner(msg) {
 }
 
 function updateClockUI() {
-  const oppSide = 3 - mySide;
+  const view = BoardHubLogic.clockView(clocks, mySide);
   const turn = getCurrentTurn();
   const topEl = document.getElementById("topClock");
   const botEl = document.getElementById("botClock");
 
-  topEl.textContent = formatClock(clocks[oppSide]);
-  botEl.textContent = formatClock(clocks[mySide]);
+  topEl.textContent = formatClock(view.top);
+  botEl.textContent = formatClock(view.bottom);
 
-  topEl.className = "timer" + (winner === 0 && turn === oppSide ? " active" : "") + (clocks[oppSide] <= 10 && baseTime > 0 ? " low" : "");
-  botEl.className = "timer" + (winner === 0 && turn === mySide ? " active" : "") + (clocks[mySide] <= 10 && baseTime > 0 ? " low" : "");
+  topEl.className = "timer" + (winner === 0 && turn === view.topSide ? " active" : "") + (view.top <= 10 && baseTime > 0 ? " low" : "");
+  botEl.className = "timer" + (winner === 0 && turn === view.bottomSide ? " active" : "") + (view.bottom <= 10 && baseTime > 0 ? " low" : "");
 }
 
 function updateCapturedUI() {
@@ -3321,10 +3441,10 @@ function renderAll() {
 
   const box = document.getElementById("movesBox");
   box.innerHTML = "";
-  for (let i = 0; i < moveLog.length; i += 2) {
+  for (const logRow of BoardHubLogic.moveLogRows(moveLog)) {
     const row = document.createElement("div");
     row.className = "m-row";
-    row.innerHTML = `<span class="m-idx">${Math.floor(i/2)+1}.</span><span>${moveLog[i]}</span><span>${moveLog[i+1] || ""}</span>`;
+    row.innerHTML = `<span class="m-idx">${logRow.num}.</span><span>${logRow.white}</span><span>${logRow.black}</span>`;
     box.appendChild(row);
   }
   box.scrollTop = box.scrollHeight;
@@ -3356,8 +3476,9 @@ function renderBoard() {
 
   bd.style.gridTemplateColumns = "repeat(8, 1fr)";
   bd.style.gridTemplateRows = "repeat(8, 1fr)";
-  const rows = mySide === 2 ? [7,6,5,4,3,2,1,0] : [0,1,2,3,4,5,6,7];
-  const cols = mySide === 2 ? [7,6,5,4,3,2,1,0] : [0,1,2,3,4,5,6,7];
+  const layout = BoardHubLogic.boardLayout(mySide);
+  const rows = layout.rows;
+  const cols = layout.cols;
 
   if (gameType === "chess") {
     const b = chess.board();
@@ -3367,7 +3488,7 @@ function renderBoard() {
     for (let ri = 0; ri < 8; ri++) {
       for (let ci = 0; ci < 8; ci++) {
         const r = rows[ri], c = cols[ci];
-        const sqName = String.fromCharCode(97 + c) + (8 - r);
+        const sqName = BoardHubLogic.rcToSquare(r, c);
         const piece = b[r][c];
         const sq = document.createElement("div");
 

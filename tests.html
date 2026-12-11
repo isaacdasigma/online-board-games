@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BoardHub Chess Tests</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script src="js/board-logic.js"></script>
+  <style>
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #0b0f19; color: #e2e8f0; margin: 0; padding: 18px; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p.hint { color: #94a3b8; font-size: 12px; margin: 0 0 12px; }
+    #summary { font-size: 14px; font-weight: 700; padding: 10px 12px; border-radius: 8px; background: #131a2a; border: 1px solid #26324d; margin-bottom: 12px; }
+    #summary.pass { color: #34d399; border-color: #10b981; }
+    #summary.fail { color: #fb7185; border-color: #f43f5e; }
+    #summary.running { color: #38bdf8; border-color: #0ea5e9; }
+    ol { padding-left: 22px; margin: 0; }
+    li { font-size: 12.5px; line-height: 1.5; }
+    li.pass { color: #86efac; }
+    li.fail { color: #fda4af; }
+    li .detail { color: #94a3b8; }
+    #app { width: 1px; height: 1px; border: 0; position: absolute; left: -9999px; top: -9999px; }
+  </style>
+</head>
+<body>
+  <h1>BoardHub chess tests</h1>
+  <p class="hint">These tests drive the real app (index.html) in a hidden iframe, exactly as a player would. Open this file from the site root.</p>
+  <div id="summary" class="running" data-result="running">Running...</div>
+  <ol id="results"></ol>
+  <iframe id="app" src="index.html" title="BoardHub app under test"></iframe>
+
+<script>
+const appFrame = document.getElementById("app");
+const summaryEl = document.getElementById("summary");
+const listEl = document.getElementById("results");
+const results = [];
+let W = null;
+
+function render() {
+  const passed = results.filter(r => r.pass).length;
+  const failed = results.length - passed;
+  summaryEl.textContent = `${passed} passed, ${failed} failed, ${results.length} checks`;
+  summaryEl.className = failed ? "fail" : "pass";
+  summaryEl.dataset.result = failed ? "fail" : "pass";
+  document.title = failed ? "BoardHub Tests: FAIL" : "BoardHub Tests: PASS";
+  listEl.innerHTML = "";
+  for (const r of results) {
+    const li = document.createElement("li");
+    li.className = r.pass ? "pass" : "fail";
+    li.innerHTML = `${r.pass ? "PASS" : "FAIL"} — ${r.name}` +
+      (r.detail ? ` <span class="detail">(${r.detail})</span>` : "");
+    listEl.appendChild(li);
+  }
+}
+
+function check(name, cond, detail) {
+  results.push({ name, pass: Boolean(cond), detail: detail || "" });
+  render();
+}
+
+function eq(name, actual, expected) {
+  const pass = JSON.stringify(actual) === JSON.stringify(expected);
+  check(name, pass, pass ? "" : `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
+}
+
+function run(code) {
+  return W.eval(code);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function click(square) {
+  run(`(function () {
+    var p = chess.get(${JSON.stringify(square)});
+    onChessSquareClick(${JSON.stringify(square)}, p);
+    return 1;
+  })()`);
+}
+
+/* Reset the app to a known position. ratingApplied stops Elo writes during tests. */
+function reset(fen, side, opts) {
+  const o = Object.assign({ mode: "bot", baseTime: 0, clocks: [0, 0], admin: false }, opts || {});
+  run(`(function () {
+    if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+    mode = ${JSON.stringify(o.mode)};
+    gameType = "chess";
+    selectedGame = "chess";
+    mySide = ${side};
+    winner = 0;
+    endReason = "";
+    ratingApplied = true;
+    ratingDeltaText = "";
+    baseTime = ${o.baseTime};
+    clocks = { 1: ${o.clocks[0]}, 2: ${o.clocks[1]} };
+    chess = new Chess(${JSON.stringify(fen)});
+    moveLog = [];
+    selected = null;
+    legalTargets = [];
+    lastMove = null;
+    isOpAdmin = ${o.admin ? "true" : "false"};
+    setPartyTheme(false);
+    confettiArmed = false;
+    renderAll();
+    return chess.fen();
+  })()`);
+}
+
+function state() {
+  return JSON.parse(run(`JSON.stringify({
+    fen: chess.fen(),
+    turn: chess.turn(),
+    log: moveLog.join(","),
+    logLength: moveLog.length,
+    winner: winner,
+    endReason: endReason,
+    selected: selected,
+    targets: legalTargets.map(function (m) { return m.to; }),
+    clocks: JSON.stringify(clocks),
+    party: document.getElementById("board").classList.contains("party"),
+    zoom: document.querySelector(".board-frame").classList.contains("dramatic-zoom"),
+    confetti: Boolean(document.getElementById("confettiLayer")),
+    banner: document.getElementById("statusBanner").textContent,
+    topClock: document.getElementById("topClock").textContent,
+    bottomClock: document.getElementById("botClock").textContent,
+    topActive: document.getElementById("topClock").classList.contains("active"),
+    bottomActive: document.getElementById("botClock").classList.contains("active"),
+    checkSquares: document.querySelectorAll("#board .sq.check").length,
+    lastChat: (function () {
+      var list = chatHistory[activeChatTab] || [];
+      var last = list[list.length - 1];
+      return last ? (last.text || "") : "";
+    })()
+  })`));
+}
+
+/* Everything that must never change because of an admin fun command. */
+function gameFingerprint() {
+  const s = state();
+  return { fen: s.fen, turn: s.turn, log: s.log, winner: s.winner, clocks: s.clocks, mySide: run("mySide"), endReason: s.endReason };
+}
+
+const START_AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+const CASTLE_FEN = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1";
+const CASTLE_FEN_W = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+const EP_BLACK_FEN = "rnbqkbnr/pppppppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 2";
+const EP_WHITE_FEN = "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3";
+const PROMO_FEN = "k7/8/8/8/8/7K/4p3/8 b - - 0 1";
+const FOOLS_MATE_PRE = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+const WHITE_MATES = "7k/6pp/8/8/8/8/8/R6K w - - 0 1";
+const PINNED_ROOK = "4k3/4r3/8/8/8/8/8/4R1K1 b - - 0 1";
+const PINNED_KNIGHT = "4k3/4n3/8/8/8/8/8/4R1K1 b - - 0 1";
+
+const tests = [
+  async function blackMovesAndCaptures() {
+    reset(START_AFTER_E4, 2);
+    click("d7");
+    eq("black pawn d7 shows both legal squares", state().targets.sort(), ["d5", "d6"].sort());
+    click("d5");
+    eq("black pawn move is applied", state().log, "d5");
+    eq("black pawn move leaves the turn to White", state().turn, "w");
+
+    reset("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2", 2);
+    click("d5");
+    check("black pawn d5 shows the capture on e4", state().targets.includes("e4"));
+    click("e4");
+    eq("black capture is applied", state().log, "dxe4");
+    eq("captured white pawn is gone", run("chess.get('e4').color"), "b");
+  },
+
+  async function blackCastles() {
+    reset(CASTLE_FEN, 2);
+    click("e8");
+    check("black king shows both castling squares", state().targets.includes("g8") && state().targets.includes("c8"));
+    click("g8");
+    eq("black kingside castling is applied", state().log, "O-O");
+    eq("black rook lands on f8", run("chess.get('f8').type"), "r");
+    eq("black king lands on g8", run("chess.get('g8').type"), "k");
+
+    reset(CASTLE_FEN, 2);
+    click("e8");
+    click("c8");
+    eq("black queenside castling is applied", state().log, "O-O-O");
+    eq("black rook lands on d8", run("chess.get('d8').type"), "r");
+    eq("black king lands on c8", run("chess.get('c8').type"), "k");
+  },
+
+  async function whiteCastles() {
+    reset(CASTLE_FEN_W, 1);
+    click("e1");
+    click("g1");
+    eq("white kingside castling still works", state().log, "O-O");
+    reset(CASTLE_FEN_W, 1);
+    click("e1");
+    click("c1");
+    eq("white queenside castling still works", state().log, "O-O-O");
+  },
+
+  async function enPassant() {
+    reset(EP_BLACK_FEN, 2);
+    click("d4");
+    check("black pawn sees the en passant square e3", state().targets.includes("e3"));
+    click("e3");
+    eq("black en passant is applied", state().log, "dxe3");
+    eq("black pawn now stands on e3", run("chess.get('e3').color"), "b");
+    check("captured white pawn on e4 is removed", run("chess.get('e4')") === null);
+
+    reset(EP_WHITE_FEN, 1);
+    click("e5");
+    click("d6");
+    eq("white en passant still works", state().log, "exd6");
+    check("captured black pawn on d5 is removed", run("chess.get('d5')") === null);
+  },
+
+  async function promotion() {
+    const pieces = ["Q", "R", "B", "N"];
+    for (let i = 0; i < pieces.length; i++) {
+      reset(PROMO_FEN, 2);
+      click("e2");
+      click("e1");
+      eq(`promotion picker opens for black (${pieces[i]})`, run("document.getElementById('promoModal').style.display"), "flex");
+      eq(`promotion picker offers 4 pieces (${pieces[i]})`, run("document.querySelectorAll('#promoChoices .promo-btn').length"), 4);
+      run(`document.querySelectorAll('#promoChoices .promo-btn')[${i}].onclick()`);
+      eq(`black promotes to ${pieces[i]}`, state().log, `e1=${pieces[i]}`);
+      eq(`promotion modal closes (${pieces[i]})`, run("document.getElementById('promoModal').style.display"), "none");
+      eq(`black piece on e1 is a ${pieces[i].toLowerCase()}`, run("chess.get('e1').color + chess.get('e1').type"), "b" + pieces[i].toLowerCase());
+    }
+  },
+
+  async function checkDetection() {
+    reset("4k3/8/8/8/8/8/8/4R1K1 b - - 0 1", 2);
+    check("black king in check is detected", run("chess.in_check()") === true);
+    eq("black king square is highlighted", state().checkSquares, 1);
+    check("turn stays with Black while in check", state().turn === "b");
+  },
+
+  async function checkmateDetection() {
+    reset(FOOLS_MATE_PRE, 2);
+    click("d8");
+    click("h4");
+    const s = state();
+    eq("black checkmate is a win for Black", s.winner, 2);
+    eq("black checkmate reason", s.endReason, "by checkmate");
+    eq("black checkmate is logged with the mate mark", s.log, "Qh4#");
+    check("black player sees a win banner", s.banner.indexOf("You Won by checkmate") === 0, s.banner);
+    eq("checkmated white king square is highlighted", s.checkSquares, 1);
+
+    reset(WHITE_MATES, 2);
+    // White moves on the host side, exactly as in an online game where this player is Black.
+    run("executeMove({ from: 'a1', to: 'a8' }, 1, false)");
+    const s2 = state();
+    eq("white checkmate is a win for White", s2.winner, 1);
+    check("black player does not see a win banner", s2.banner.indexOf("You Won") === -1, s2.banner);
+    check("black player sees the opponent win", s2.banner.indexOf("Won by checkmate") > 0, s2.banner);
+  },
+
+  async function pins() {
+    reset(PINNED_ROOK, 2);
+    click("e7");
+    const rookTargets = state().targets.sort();
+    eq("pinned black rook can only move on the pin line", rookTargets, ["e1", "e2", "e3", "e4", "e5", "e6"]);
+
+    reset(PINNED_KNIGHT, 2);
+    click("e7");
+    eq("pinned black knight has no legal moves", state().targets.length, 0);
+  },
+
+  async function boardFlip() {
+    reset(START_AFTER_E4, 2);
+    const sel = JSON.parse(run(`(function () {
+      var out = [];
+      for (var i = 0; i < 64; i++) {
+        selected = null; legalTargets = []; renderBoard();
+        document.querySelectorAll("#board .sq")[i].onclick();
+        out.push(selected);
+      }
+      return JSON.stringify(out);
+    })()`));
+    eq("black view: first cell is h1", BoardHubLogic.layoutSquare(2, 0, 0), "h1");
+    eq("black view: last cell is a8", BoardHubLogic.layoutSquare(2, 7, 7), "a8");
+    let wrong = [];
+    for (let i = 0; i < 64; i++) {
+      const ri = Math.floor(i / 8), ci = i % 8;
+      const square = BoardHubLogic.layoutSquare(2, ri, ci);
+      const piece = run(`(function () { var p = chess.get(${JSON.stringify(square)}); return p ? p.color : ""; })()`);
+      const expected = piece === "b" ? square : null;
+      if (sel[i] !== expected) wrong.push(`${square}: got ${sel[i]} want ${expected}`);
+    }
+    eq("black view: every clicked cell maps to its own square", wrong.slice(0, 4), []);
+    eq("black view: rank label on the first cell", run(`document.querySelectorAll("#board .sq")[0].querySelector(".coord.rank").textContent`), "1");
+    eq("black view: file label on the bottom row", run(`document.querySelectorAll("#board .sq")[63].querySelector(".coord.file").textContent`), "a");
+
+    reset(START_AFTER_E4, 1);
+    eq("white view: first cell is a8", BoardHubLogic.layoutSquare(1, 0, 0), "a8");
+    eq("white view: last cell is h1", BoardHubLogic.layoutSquare(1, 7, 7), "h1");
+  },
+
+  async function moveLog() {
+    eq("move log pairs White and Black moves", BoardHubLogic.moveLogRows(["e4", "e5", "Nf3"]),
+      [{ num: 1, white: "e4", black: "e5" }, { num: 2, white: "Nf3", black: "" }]);
+
+    reset(CASTLE_FEN, 2);
+    click("e8");
+    click("c8");
+    // White answers on the host side, so the queen-side rook on d8 does not block king-side castling.
+    eq("white can still castle after black castling", run("Boolean(executeMove({ from: 'e1', to: 'g1' }, 1, false))"), true);
+    const rows = JSON.parse(run(`JSON.stringify(Array.prototype.map.call(document.querySelectorAll("#movesBox .m-row"), function (r) { return r.textContent; }))`));
+    eq("move log renders castling rows in order", rows, ["1.O-O-OO-O"]);
+  },
+
+  async function clocks() {
+    reset(START_AFTER_E4, 2, { baseTime: 180, clocks: [100, 200] });
+    const s = state();
+    eq("black sees the opponent (White) clock on top", s.topClock, "01:40");
+    eq("black sees the own clock at the bottom", s.bottomClock, "03:20");
+    check("active clock is the bottom one for Black to move", s.bottomActive === true && s.topActive === false);
+
+    reset(START_AFTER_E4, 1, { baseTime: 180, clocks: [100, 200] });
+    const s2 = state();
+    eq("white sees the own clock at the bottom", s2.bottomClock, "01:40");
+    eq("white sees the opponent clock on top", s2.topClock, "03:20");
+
+    reset(START_AFTER_E4, 2, { baseTime: 0, clocks: [0, 0] });
+    eq("untimed games show --:--", [state().topClock, state().bottomClock], ["--:--", "--:--"]);
+  },
+
+  async function clockTimeout() {
+    reset(START_AFTER_E4, 2, { baseTime: 180, clocks: [180, 1] });
+    run("startClockLoop()");
+    await sleep(1400);
+    const s = state();
+    eq("black running out of time gives White the win", s.winner, 1);
+    eq("timeout reason", s.endReason, "on time");
+    run("if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }");
+  },
+
+  async function blackWithBuiltInEngine() {
+    reset(START_AFTER_E4, 2);
+    const fenBefore = run("chess.fen()");
+    const pick = JSON.parse(run(`JSON.stringify(BoardHubLogic.rankBotMoves(chess, 2, 2))`));
+    eq("built-in engine leaves the position unchanged", run("chess.fen()"), fenBefore);
+    check("built-in engine returns a move for Black", pick.length > 0);
+    if (pick.length) {
+      const applied = JSON.parse(run(`JSON.stringify(chess.move({ from: ${JSON.stringify(pick[0].from)}, to: ${JSON.stringify(pick[0].to)}, promotion: ${JSON.stringify(pick[0].promotion || "q")} }))`));
+      check("built-in engine move is legal for Black", applied && applied.color === "b", JSON.stringify(applied));
+      run("chess.undo()");
+    }
+    // Black must grab a free queen instead of giving one away.
+    reset("k2q4/8/8/3Q4/8/8/8/7K b - - 0 1", 2);
+    const greedy = JSON.parse(run(`JSON.stringify(BoardHubLogic.rankBotMoves(chess, 2, 1))`));
+    check("black engine takes the free queen on d5", greedy.some(m => m.to === "d5"), JSON.stringify(greedy));
+  },
+
+  async function spectateBots() {
+    run(`(function () {
+      window.__savedSfWorker = sfWorker;
+      window.__savedSfReady = sfReady;
+      sfReady = false;
+      sfWorker = null;
+      document.getElementById("timeSelect").value = "0";
+      document.getElementById("bot1Select").value = "1";
+      document.getElementById("bot2Select").value = "1";
+      startSpectateBots();
+      return 1;
+    })()`);
+    await sleep(3500);
+    const s = state();
+    check("spectate plays moves", s.logLength >= 2, `moves: ${s.log}`);
+    const history = JSON.parse(run("JSON.stringify(chess.history({ verbose: true }).map(function (m) { return m.color + ':' + m.san; }))"));
+    check("spectate starts with White", history.length > 0 && history[0].indexOf("w:") === 0, JSON.stringify(history));
+    check("spectate Bot 2 plays Black", history.length > 1 && history[1].indexOf("b:") === 0, JSON.stringify(history));
+    check("spectate game type is chess", run("gameType") === "chess");
+    check("spectate keeps bot 2 on the Black side", run("botConfig[2]") === "1");
+    run("winner = 1; if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }");
+    await sleep(700);
+    run("sfWorker = window.__savedSfWorker || null; sfReady = Boolean(window.__savedSfReady);");
+  },
+
+  async function stockfishBlack() {
+    reset(START_AFTER_E4, 2, { baseTime: 0 });
+    // Wait for the Stockfish worker that index.html starts on load.
+    let ready = run("Boolean(sfWorker && sfReady)");
+    for (let i = 0; i < 20 && !ready; i++) {
+      await sleep(1000);
+      ready = run("Boolean(sfWorker && sfReady)");
+    }
+    if (!ready) {
+      check("Stockfish engine available (skipped: engine did not load in this browser)", true, "skip");
+      return;
+    }
+    // The player is White and plays e4; the Stockfish bot must answer as Black.
+    run(`(function () {
+      mode = "bot";
+      botConfig = { 1: "4", 2: "4" };
+      gameType = "chess";
+      selectedGame = "chess";
+      mySide = 1;
+      chess = new Chess();
+      winner = 0; moveLog = []; lastMove = null; baseTime = 0; clocks = {1: 0, 2: 0};
+      ratingApplied = true;
+      selected = null; legalTargets = [];
+      renderAll();
+      onChessSquareClick("e2", chess.get("e2"));
+      onChessSquareClick("e4", null);
+      return chess.fen();
+    })()`);
+    let history = [];
+    for (let i = 0; i < 25; i++) {
+      await sleep(1000);
+      history = JSON.parse(run("JSON.stringify(chess.history({ verbose: true }).map(function (m) { return m.color + ':' + m.san; }))"));
+      if (history.length >= 2) break;
+    }
+    check("player move as White is accepted", history.length >= 1 && history[0].indexOf("w:") === 0, JSON.stringify(history));
+    check("Stockfish plays a legal move as Black", history.length >= 2 && history[1].indexOf("b:") === 0, JSON.stringify(history));
+  },
+
+  async function adminOnly() {
+    reset(START_AFTER_E4, 2, { admin: false });
+    run("handleSlashCommand('/party')");
+    check("non-admins cannot use /party", state().party === false && state().lastChat.indexOf("locked") > -1, state().lastChat);
+
+    run("handleSlashCommand('/admin ' + ADMIN_PASS)");
+    eq("admin passcode unlocks the commands", run("isOpAdmin"), true);
+
+    run("chatHistory[activeChatTab] = []; handleSlashCommand('/help')");
+    const helpText = JSON.parse(run(`JSON.stringify(chatHistory[activeChatTab].map(function (m) { return m.text; }))`));
+    const helpJoined = helpText.join(" | ");
+    for (const cmd of ["/party", "/confetti", "/taunt", "/honk", "/zoom", "/drama"]) {
+      check(`/help lists ${cmd}`, helpJoined.indexOf(cmd) > -1);
+    }
+  },
+
+  async function funCommands() {
+    reset(CASTLE_FEN, 2, { admin: true });
+    click("e8");
+    click("c8");
+    run("executeMove({ from: 'e1', to: 'g1' }, 1, false)");
+
+    const before = gameFingerprint();
+
+    run("handleSlashCommand('/party')");
+    let s = state();
+    check("/party turns the rainbow board on", s.party === true);
+    check("/party announces itself in the arena chat", s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+    eq("/party does not change the game", gameFingerprint(), before);
+    run("handleSlashCommand('/party')");
+    check("/party toggles off again", state().party === false);
+
+    run("handleSlashCommand('/confetti')");
+    s = state();
+    check("/confetti shows confetti", s.confetti === true);
+    check("/confetti arms checkmate confetti", run("confettiArmed") === true);
+    check("/confetti announces itself", s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+    eq("/confetti does not change the game", gameFingerprint(), before);
+    run("document.getElementById('confettiLayer').remove()");
+
+    run("handleSlashCommand('/taunt')");
+    s = state();
+    check("/taunt prints a canned line", s.lastChat.indexOf("taunt") > -1, s.lastChat);
+    eq("/taunt does not change the game", gameFingerprint(), before);
+
+    const horns = run(`(function () {
+      var original = audioCtx.createOscillator.bind(audioCtx);
+      var count = 0;
+      audioCtx.createOscillator = function () { count++; return original(); };
+      playHorn();
+      audioCtx.createOscillator = original;
+      return count;
+    })()`);
+    check("/honk sound engine creates the horn tones", horns >= 2, `oscillators: ${horns}`);
+    run("handleSlashCommand('/honk')");
+    s = state();
+    check("/honk announces itself", s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+    eq("/honk does not change the game", gameFingerprint(), before);
+
+    run("handleSlashCommand('/zoom')");
+    s = state();
+    check("/zoom adds the dramatic zoom", s.zoom === true);
+    check("/zoom announces itself", s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+    eq("/zoom does not change the game", gameFingerprint(), before);
+
+    run("handleSlashCommand('/drama')");
+    s = state();
+    check("/drama talks about the last played move only", s.lastChat.indexOf("O-O") > -1, s.lastChat);
+    check("/drama announces itself", s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+    eq("/drama does not change the game", gameFingerprint(), before);
+
+    eq("fun commands never changed the move order", run("getCurrentTurn()"), 2);
+  },
+
+  async function otherGamesStillWork() {
+    run(`(function () {
+      if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+      document.getElementById("timeSelect").value = "0";
+      document.getElementById("bot1Select").value = "1";
+      mode = "bot";
+      selectedGame = "checkers";
+      initMatch("checkers", 0, "Test Bot", 1200, 1);
+      return 1;
+    })()`);
+    eq("checkers starts with Black-to-move pieces on the board", run("getCurrentTurn()"), 1);
+    const checkersMove = JSON.parse(run(`(function () {
+      var moves = getCheckersMoves(chkBoard, 1);
+      var m = moves[0];
+      executeMove(m, 1, false);
+      return JSON.stringify({ log: moveLog.slice(), ok: Boolean(m) });
+    })()`));
+    check("checkers still accepts a move", checkersMove.log.length === 1, JSON.stringify(checkersMove));
+
+    run(`(function () {
+      if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+      selectedGame = "c4";
+      mode = "bot";
+      initMatch("c4", 0, "Test Bot", 1200, 1);
+      return 1;
+    })()`);
+    const c4 = JSON.parse(run(`(function () {
+      executeMove({ col: 3 }, 1, false);
+      return JSON.stringify({ log: moveLog.slice(), bottom: c4Board[5][3] });
+    })()`));
+    eq("connect 4 still drops a disc", c4.bottom, 1);
+    eq("connect 4 still logs the drop", c4.log[0], "Col 4");
+    run("if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }");
+  }
+];
+
+(async function runAll() {
+  await new Promise(resolve => {
+    if (appFrame.contentDocument && appFrame.contentDocument.readyState === "complete") resolve();
+    else appFrame.addEventListener("load", resolve, { once: true });
+  });
+  W = appFrame.contentWindow;
+  for (let i = 0; i < 40; i++) {
+    if (run("typeof chess") === "object") break;
+    await sleep(250);
+  }
+  check("the app loads inside the test frame", run("typeof chess") === "object");
+  check("the app uses the shared board logic", run("typeof BoardHubLogic") === "object");
+
+  for (const testFn of tests) {
+    try {
+      await testFn();
+    } catch (err) {
+      check(testFn.name + " threw an error", false, err && err.message);
+    }
+  }
+  render();
+})();
+</script>
+</body>
+</html>
