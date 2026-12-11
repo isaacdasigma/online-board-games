@@ -2411,19 +2411,23 @@ function getCurrentTurn() {
   return c4Turn;
 }
 
+/* One second of the clock. Kept as its own function so the rule can be tested
+   without waiting for real timers. */
+function tickClock() {
+  if (winner !== 0) return;
+  const t = getCurrentTurn();
+  clocks[t] = Math.max(0, clocks[t] - 1);
+  updateClockUI();
+  if (clocks[t] === 0 && mode !== "guest") {
+    finishMatch(3 - t, "on time");
+    syncToPeer();
+  }
+}
+
 function startClockLoop() {
   if (clockTimer) clearInterval(clockTimer);
   if (baseTime === 0) return;
-  clockTimer = setInterval(() => {
-    if (winner !== 0) return;
-    const t = getCurrentTurn();
-    clocks[t] = Math.max(0, clocks[t] - 1);
-    updateClockUI();
-    if (clocks[t] === 0 && mode !== "guest") {
-      finishMatch(3 - t, "on time");
-      syncToPeer();
-    }
-  }, 1000);
+  clockTimer = setInterval(tickClock, 1000);
 }
 
 function formatClock(sec) {

@@ -443,16 +443,26 @@ const tests = [
   },
 
   async function clockTimeout() {
+    // Drive the clock rule directly: browsers slow real timers down in hidden tabs.
     reset(START_AFTER_E4, 2, { baseTime: 180, clocks: [180, 1] });
-    run("startClockLoop()");
-    // Browsers slow timers down in background tabs, so wait for the result, not a fixed time.
+    run("tickClock()");
     let s = state();
-    for (let i = 0; i < 24 && s.winner === 0; i++) {
-      await sleep(500);
-      s = state();
-    }
+    eq("the clock runs only for the side to move", JSON.parse(s.clocks), { 1: 180, 2: 0 });
     eq("black running out of time gives White the win", s.winner, 1);
     eq("timeout reason", s.endReason, "on time");
+    check("black player sees the loss on the clock", s.banner.indexOf("Won on time") > 0, s.banner);
+
+    reset("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 1, { baseTime: 180, clocks: [1, 180] });
+    run("tickClock()");
+    s = state();
+    eq("white running out of time gives Black the win", s.winner, 2);
+
+    reset(START_AFTER_E4, 2, { baseTime: 0, clocks: [0, 0] });
+    run("startClockLoop()");
+    eq("untimed games do not start a clock", run("Boolean(clockTimer)"), false);
+    reset(START_AFTER_E4, 2, { baseTime: 180, clocks: [180, 180] });
+    run("startClockLoop()");
+    eq("timed games start a clock", run("Boolean(clockTimer)"), true);
     run("if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }");
   },
 
