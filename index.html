@@ -349,6 +349,23 @@
     }
     button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
+    /* SHARE: small copyable room and site links */
+    .share-box {
+      display: flex; flex-direction: column; gap: 6px;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px;
+    }
+    .share-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; font-size: 12px; font-weight: 700; color: var(--muted);
+    }
+    .share-head strong { color: #38bdf8; letter-spacing: 1.5px; }
+    button.btn.share-btn { width: auto; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+    input.share-input { font-size: 11.5px; padding: 6px 8px; color: #7dd3fc; text-align: left; }
+    .share-note { font-size: 11px; font-weight: 700; color: #34d399; }
+    .share-note:empty { display: none; }
+    .share-note.warn { color: #fbbf24; }
+
     .status-pill {
       background: var(--bg);
       border: 1px solid var(--border);
@@ -778,6 +795,28 @@
           <input id="codeInput" placeholder="Code" maxlength="4" />
           <button class="btn" onclick="joinFriendRoom()">Join</button>
         </div>
+      </div>
+
+      <div class="share-note warn" id="roomNotice"></div>
+
+      <!-- SHARE: room invite link, shown only inside a friend room -->
+      <div class="share-box" id="roomShareBox" style="display:none;">
+        <div class="share-head">
+          <span>Room <strong id="roomShareCode">----</strong></span>
+          <button class="btn share-btn" onclick="shareRoomLink()">Share link</button>
+        </div>
+        <input id="roomShareLink" class="share-input" readonly onfocus="this.select()" aria-label="Room invite link" />
+        <div class="share-note" id="roomShareStatus"></div>
+      </div>
+
+      <!-- SHARE: the whole site -->
+      <div class="share-box">
+        <div class="share-head">
+          <span>Invite a friend to BoardHub</span>
+          <button class="btn share-btn" onclick="shareSiteLink()">Share BoardHub</button>
+        </div>
+        <input id="siteShareLink" class="share-input" readonly onfocus="this.select()" style="display:none;" aria-label="BoardHub link" />
+        <div class="share-note" id="siteShareStatus"></div>
       </div>
 
       <div class="status-pill" id="statusBanner">Ready to play</div>
@@ -2465,6 +2504,11 @@ let mqttClient = null;
 let lobbyTopic = "";
 let roomTopic = "";
 let searching = false;
+let roomJoined = false;
+let roomClosedTimer = null;
+let roomAliveTimer = null;
+let roomGuestId = "";
+let roomGuestSeen = 0;
 let seekTimer = null;
 let joinRetryTimer = null;
 let pendingInvite = null;
@@ -2575,8 +2619,14 @@ function clearMatchmakingState() {
   searching = false;
   pendingInvite = null;
   lobbyPeers.clear();
+  roomJoined = false;
+  roomGuestId = "";
+  roomGuestSeen = 0;
   if (seekTimer) { clearInterval(seekTimer); seekTimer = null; }
   if (joinRetryTimer) { clearInterval(joinRetryTimer); joinRetryTimer = null; }
+  if (roomClosedTimer) { clearTimeout(roomClosedTimer); roomClosedTimer = null; }
+  if (roomAliveTimer) { clearInterval(roomAliveTimer); roomAliveTimer = null; }
+  showRoomShare("");
   document.getElementById("btnQuick").textContent = "Find Online Match";
   if (mqttClient && mqttClient.connected) {
     if (lobbyTopic) mqttClient.unsubscribe(lobbyTopic);
@@ -2697,6 +2747,7 @@ function hostFriendRoom() {
   const g = selectedGame;
   const t = parseInt(document.getElementById("timeSelect").value, 10);
   setBanner("Creating room...");
+  setRoomNotice("");
 
   connectGlobalRelay(() => {
     mode = "host";
@@ -2704,8 +2755,128 @@ function hostFriendRoom() {
     mqttClient.subscribe(roomTopic, () => {
       initMatch(g, t, "Waiting...", 1200, 1);
       setBanner(`Room Code: ${code} — Share with friend!`);
+      showRoomShare(code);
     });
   });
+}
+
+/* ==========================================
+   SHARE LINKS: invite a friend in one tap
+   ========================================== */
+const SITE_FALLBACK_URL = "https://isaacdasigma.github.io/online-board-games/";
+
+function siteUrl() {
+  if (location.protocol === "http:" || location.protocol === "https:") {
+    return location.origin + location.pathname.replace(/index\.html$/, "");
+  }
+  return SITE_FALLBACK_URL;
+}
+
+function roomUrl(code) {
+  return siteUrl() + "?room=" + encodeURIComponent(code);
+}
+
+function roomCodeFromTopic() {
+  const m = /^boardhub\/v1\/room\/(\d{4})$/.exec(roomTopic || "");
+  return m ? m[1] : "";
+}
+
+function setRoomNotice(text) {
+  const el = document.getElementById("roomNotice");
+  if (el) el.textContent = text || "";
+}
+
+function showRoomShare(code) {
+  const box = document.getElementById("roomShareBox");
+  if (!box) return;
+  if (!code) {
+    box.style.display = "none";
+    return;
+  }
+  document.getElementById("roomShareCode").textContent = code;
+  document.getElementById("roomShareLink").value = roomUrl(code);
+  document.getElementById("roomShareStatus").textContent = "";
+  box.style.display = "flex";
+}
+
+function legacyCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function copyText(text) {
+  return new Promise((resolve) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => resolve(true), () => resolve(legacyCopy(text)));
+      return;
+    }
+    resolve(legacyCopy(text));
+  });
+}
+
+function copyForShare(text, inputId, noteId, okText) {
+  const input = document.getElementById(inputId);
+  const note = document.getElementById(noteId);
+  copyText(text).then((ok) => {
+    if (!note) return;
+    note.classList.toggle("warn", !ok);
+    if (ok) {
+      if (input && input.style.display !== "none") input.value = text;
+      note.textContent = okText;
+      clearTimeout(note._hideTimer);
+      note._hideTimer = setTimeout(() => { note.textContent = ""; }, 3000);
+      return;
+    }
+    if (input) {
+      input.value = text;
+      input.style.display = "block";
+      input.focus();
+      input.select();
+    }
+    note.textContent = "Copy is blocked — select the link above and copy it.";
+  });
+}
+
+function shareRoomLink() {
+  const code = roomCodeFromTopic() || document.getElementById("codeInput").value.trim();
+  if (!/^\d{4}$/.test(code)) {
+    setRoomNotice("Create or join a room first.");
+    return;
+  }
+  showRoomShare(code);
+  copyForShare(roomUrl(code), "roomShareLink", "roomShareStatus", "Invite link copied");
+}
+
+function shareSiteLink() {
+  copyForShare(siteUrl(), "siteShareLink", "siteShareStatus", "Site link copied");
+}
+
+function stillJoiningRoom(expected) {
+  return mode === "guest" && roomTopic === expected;
+}
+
+function endRoomJoin(message) {
+  roomJoined = false;
+  if (joinRetryTimer) { clearInterval(joinRetryTimer); joinRetryTimer = null; }
+  if (roomClosedTimer) { clearTimeout(roomClosedTimer); roomClosedTimer = null; }
+  if (roomAliveTimer) { clearInterval(roomAliveTimer); roomAliveTimer = null; }
+  if (mqttClient && mqttClient.connected && roomTopic) mqttClient.unsubscribe(roomTopic);
+  roomTopic = "";
+  showRoomShare("");
+  setRoomNotice(message);
+  setBanner(message);
 }
 
 function joinFriendRoom() {
@@ -2715,21 +2886,69 @@ function joinFriendRoom() {
     return;
   }
   clearMatchmakingState();
+  setRoomNotice("");
   setBanner(`Joining room ${code}...`);
+  const expected = `boardhub/v1/room/${code}`;
+  showRoomShare(code);
 
   connectGlobalRelay(() => {
     mode = "guest";
-    roomTopic = `boardhub/v1/room/${code}`;
+    roomTopic = expected;
     mqttClient.subscribe(roomTopic, () => {
       const sendHello = () => {
-        if (mode === "guest" && roomTopic === `boardhub/v1/room/${code}`) {
+        if (mode === "guest" && roomTopic === expected) {
           sendRoomMsg({ type: "hello", playerName, playerElo });
         }
       };
       sendHello();
       joinRetryTimer = setInterval(sendHello, 1200);
+
+      // A friend room lives only while the host is in it. If nobody answers, say so.
+      if (roomAliveTimer) clearInterval(roomAliveTimer);
+      roomAliveTimer = setInterval(() => {
+        if (mode === "guest" && roomTopic === expected) sendRoomMsg({ type: "guest_alive" });
+      }, 6000);
+
+      if (roomClosedTimer) clearTimeout(roomClosedTimer);
+      roomClosedTimer = setTimeout(() => {
+        if (stillJoiningRoom(expected) && !roomJoined) {
+          endRoomJoin("That room is closed — make your own.");
+        }
+      }, 10000);
     });
   });
+}
+
+function readRoomCodeFromUrl() {
+  try {
+    const code = (new URLSearchParams(location.search).get("room") || "").trim();
+    return /^\d{4}$/.test(code) ? code : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function autoJoinFromUrl() {
+  const code = readRoomCodeFromUrl();
+  if (!code) return;
+  document.getElementById("codeInput").value = code;
+  setBanner(`Opening room ${code}...`);
+  const start = () => joinFriendRoom();
+  if (mqttClient && mqttClient.connected) {
+    start();
+    return;
+  }
+  let tries = 0;
+  const waitTimer = setInterval(() => {
+    tries++;
+    if (mqttClient && mqttClient.connected) {
+      clearInterval(waitTimer);
+      start();
+    } else if (tries > 40) {
+      clearInterval(waitTimer);
+      setRoomNotice("No connection — check your internet, then press Join.");
+    }
+  }, 250);
 }
 
 function handleIncomingPacket(topic, payloadBuf) {
@@ -2985,11 +3204,21 @@ function handleIncomingPacket(topic, payloadBuf) {
       if (msg.type === "guest_ready") {
         sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
       } else if (msg.type === "hello") {
+        // A friend room has one guest seat. Tell a third player the room is full.
+        const seatBusy = roomGuestId && Date.now() - roomGuestSeen < 15000;
+        if (seatBusy && msg.sender !== roomGuestId) {
+          sendRoomMsg({ type: "room_full", target: msg.sender });
+          return;
+        }
+        roomGuestId = msg.sender || "";
+        roomGuestSeen = Date.now();
         if (opponentName === "Waiting..." || moveLog.length === 0) {
           initMatch(gameType, baseTime, msg.playerName || "Friend", msg.playerElo || 1200, 1);
           appendChatMessage("match", { sys: true, text: `${filterChatText(msg.playerName || "Friend")} joined the room!` });
         }
         sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
+      } else if (msg.type === "guest_alive") {
+        if (msg.sender === roomGuestId) roomGuestSeen = Date.now();
       } else if (msg.type === "move") {
         // The guest is always the other side, which is not always side 2 (rematch swaps sides).
         executeMove(msg.move, BoardHubLogic.otherSide(mySide), true);
@@ -3015,7 +3244,12 @@ function handleIncomingPacket(topic, payloadBuf) {
         syncToPeer();
       }
     } else if (mode === "guest") {
-      if (msg.type === "welcome" || msg.type === "sync") {
+      if (msg.type === "room_full" && (!msg.target || msg.target === myClientId)) {
+        endRoomJoin("That room is full — make your own.");
+      } else if (msg.type === "welcome" || msg.type === "sync") {
+        roomJoined = true;
+        if (roomClosedTimer) { clearTimeout(roomClosedTimer); roomClosedTimer = null; }
+        setRoomNotice("");
         if (joinRetryTimer) {
           clearInterval(joinRetryTimer);
           joinRetryTimer = null;
@@ -3643,6 +3877,7 @@ function onCheckersSquareClick(r, c, v) {
 }
 
 startLocalBot();
+autoJoinFromUrl();
 </script>
 <footer style="max-width:860px;text-align:center;color:#64748b;font-size:12px;padding:16px 16px 28px;line-height:1.5;">
   <strong>BoardHub Arena</strong> — Free online Chess, Checkers, and Connect 4.<br>
