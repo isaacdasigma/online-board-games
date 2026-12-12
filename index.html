@@ -2357,6 +2357,11 @@ let gameType = "chess";
 let baseTime = 180;
 let clocks = { 1: 180, 2: 180 };
 let clockTimer = null;
+/* An online clock runs only while both seats are filled. */
+let peerPresent = false;
+let peerSeenAt = 0;
+let peerWatchTimer = null;
+const PEER_TIMEOUT_MS = 9000;
 let winner = 0;
 let endReason = "";
 let ratingDeltaText = "";
@@ -2457,6 +2462,7 @@ function getCurrentTurn() {
    without waiting for real timers. */
 function tickClock() {
   if (winner !== 0) return;
+  if (!clockCanRun()) return;
   const t = getCurrentTurn();
   clocks[t] = Math.max(0, clocks[t] - 1);
   updateClockUI();
@@ -2466,10 +2472,65 @@ function tickClock() {
   }
 }
 
+/* Online rule: nobody loses time while they wait alone. The clock runs only
+   when the game is on and both players are in the room. */
+function isOnlineGame() {
+  return mode === "host" || mode === "guest";
+}
+
+function clockCanRun() {
+  return winner === 0 && (!isOnlineGame() || peerPresent);
+}
+
+function stopClockLoop() {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+}
+
 function startClockLoop() {
-  if (clockTimer) clearInterval(clockTimer);
+  stopClockLoop();
   if (baseTime === 0) return;
+  if (!clockCanRun()) return;
   clockTimer = setInterval(tickClock, 1000);
+}
+
+/* The other player pings the room every few seconds. No ping for a while
+   means they are gone, so the clock pauses instead of running out. */
+function stopPeerWatch() {
+  if (peerWatchTimer) { clearInterval(peerWatchTimer); peerWatchTimer = null; }
+}
+
+function startPeerWatch() {
+  stopPeerWatch();
+  peerWatchTimer = setInterval(() => {
+    if (!isOnlineGame() || !peerPresent) return;
+    if (Date.now() - peerSeenAt > PEER_TIMEOUT_MS) {
+      setPeerPresent(false);
+      setBanner("Opponent left the room. Clock paused until they return.");
+    }
+  }, 1000);
+}
+
+function markPeerSeen() {
+  if (!isOnlineGame()) return;
+  peerSeenAt = Date.now();
+  if (!peerPresent) setPeerPresent(true);
+  else if (!peerWatchTimer) startPeerWatch();
+}
+
+function setPeerPresent(present) {
+  const wasPresent = peerPresent;
+  peerPresent = Boolean(present);
+  if (peerPresent) peerSeenAt = Date.now();
+  if (isOnlineGame()) {
+    if (!peerPresent) {
+      stopClockLoop();
+      stopPeerWatch();
+    } else {
+      if (!wasPresent) startPeerWatch();
+      startClockLoop();
+    }
+  }
+  updateClockUI();
 }
 
 function formatClock(sec) {
@@ -2480,6 +2541,7 @@ function finishMatch(winSide, reason) {
   if (winner !== 0) return;
   winner = winSide;
   endReason = reason;
+  stopClockLoop();
   ratingDeltaText = applyRatedResult(winSide);
   playSound("end");
   if (confettiArmed && reason === "by checkmate") fireConfetti();
@@ -2619,6 +2681,8 @@ function clearMatchmakingState() {
   searching = false;
   pendingInvite = null;
   lobbyPeers.clear();
+  setPeerPresent(false);
+  stopPeerWatch();
   roomJoined = false;
   roomGuestId = "";
   roomGuestSeen = 0;
@@ -2642,6 +2706,22 @@ function sendRoomMsg(obj) {
   obj.sender = myClientId;
   mqttClient.publish(roomTopic, JSON.stringify(obj));
 }
+
+/* Tell the other player at once when this tab closes. */
+function announceRoomLeave() {
+  if ((mode === "host" || mode === "guest") && roomTopic && mqttClient && mqttClient.connected) {
+    sendRoomMsg({ type: "bye" });
+  }
+}
+window.addEventListener("pagehide", announceRoomLeave);
+window.addEventListener("beforeunload", announceRoomLeave);
+
+/* A quiet "still here" ping, so the other side can pause a clock when one of us goes. */
+setInterval(() => {
+  if ((mode === "host" || mode === "guest") && roomTopic && mqttClient && mqttClient.connected) {
+    sendRoomMsg({ type: "room_alive", role: mode });
+  }
+}, 2500);
 
 saveMyProfileLocally();
 connectGlobalRelay();
@@ -2753,8 +2833,9 @@ function hostFriendRoom() {
     mode = "host";
     roomTopic = `boardhub/v1/room/${code}`;
     mqttClient.subscribe(roomTopic, () => {
+      setPeerPresent(false);
       initMatch(g, t, "Waiting...", 1200, 1);
-      setBanner(`Room Code: ${code} — Share with friend!`);
+      setBanner(`Room Code: ${code} — waiting for a friend. Clock starts when both are in.`);
       showRoomShare(code);
     });
   });
@@ -2907,7 +2988,7 @@ function joinFriendRoom() {
       if (roomAliveTimer) clearInterval(roomAliveTimer);
       roomAliveTimer = setInterval(() => {
         if (mode === "guest" && roomTopic === expected) sendRoomMsg({ type: "guest_alive" });
-      }, 6000);
+      }, 2500);
 
       if (roomClosedTimer) clearTimeout(roomClosedTimer);
       roomClosedTimer = setTimeout(() => {
@@ -3156,7 +3237,10 @@ function handleIncomingPacket(topic, payloadBuf) {
       lobbyTopic = "";
 
       mode = "host";
+      roomGuestId = msg.sender || "";
+      roomGuestSeen = Date.now();
       initMatch(g, inv.time, msg.playerName || inv.peerName, msg.playerElo || inv.peerElo, 1);
+      markPeerSeen();
       appendChatMessage("match", { sys: true, text: `Matched vs ${filterChatText(msg.playerName || inv.peerName)}!` });
       sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
     }
@@ -3164,6 +3248,20 @@ function handleIncomingPacket(topic, payloadBuf) {
   }
 
   if (topic === roomTopic) {
+    // The other player closed the tab: pause the clock at once.
+    if (msg.type === "bye") {
+      setPeerPresent(false);
+      if (mode === "host") { roomGuestId = ""; roomGuestSeen = 0; }
+      setBanner(mode === "host"
+        ? "Opponent left the room. Clock paused until they return."
+        : "Host left the room. Clock paused.");
+      return;
+    }
+    if (msg.type === "room_alive") {
+      if (mode === "host" && msg.sender === roomGuestId) markPeerSeen();
+      else if (mode === "guest" && msg.role === "host") markPeerSeen();
+      return;
+    }
     if (msg.type === "match_clear") {
       clearChannelLocal("match", filterChatText(String(msg.by || "Admin").slice(0, 16)));
       return;
@@ -3194,7 +3292,10 @@ function handleIncomingPacket(topic, payloadBuf) {
       if (lobbyTopic) { mqttClient.unsubscribe(lobbyTopic); lobbyTopic = ""; }
 
       mode = "host";
+      roomGuestId = msg.sender || "";
+      roomGuestSeen = Date.now();
       initMatch(selectedGame, inv.time, msg.playerName || inv.peerName, msg.playerElo || inv.peerElo, 1);
+      markPeerSeen();
       appendChatMessage("match", { sys: true, text: `Matched vs ${filterChatText(msg.playerName || inv.peerName)}!` });
       sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
       return;
@@ -3202,6 +3303,7 @@ function handleIncomingPacket(topic, payloadBuf) {
 
     if (mode === "host") {
       if (msg.type === "guest_ready") {
+        markPeerSeen();
         sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
       } else if (msg.type === "hello") {
         // A friend room has one guest seat. Tell a third player the room is full.
@@ -3210,15 +3312,22 @@ function handleIncomingPacket(topic, payloadBuf) {
           sendRoomMsg({ type: "room_full", target: msg.sender });
           return;
         }
+        const firstJoin = opponentName === "Waiting..." || moveLog.length === 0;
         roomGuestId = msg.sender || "";
         roomGuestSeen = Date.now();
-        if (opponentName === "Waiting..." || moveLog.length === 0) {
+        if (firstJoin) {
           initMatch(gameType, baseTime, msg.playerName || "Friend", msg.playerElo || 1200, 1);
           appendChatMessage("match", { sys: true, text: `${filterChatText(msg.playerName || "Friend")} joined the room!` });
+          setBanner(`Both players are in — clock started. ${getCurrentTurn() === 1 ? "White" : "Black"} to move.`);
         }
+        // Both seats are filled now, so the clock may run.
+        markPeerSeen();
         sendRoomMsg({ type: "welcome", payload: buildSyncPayload() });
       } else if (msg.type === "guest_alive") {
-        if (msg.sender === roomGuestId) roomGuestSeen = Date.now();
+        if (msg.sender === roomGuestId) {
+          roomGuestSeen = Date.now();
+          markPeerSeen();
+        }
       } else if (msg.type === "move") {
         // The guest is always the other side, which is not always side 2 (rematch swaps sides).
         executeMove(msg.move, BoardHubLogic.otherSide(mySide), true);
@@ -3240,6 +3349,7 @@ function handleIncomingPacket(topic, payloadBuf) {
         finishMatch(3, "by agreement");
         syncToPeer();
       } else if (msg.type === "rematch") {
+        markPeerSeen();
         initMatch(gameType, baseTime, opponentName, opponentEloVal, mySide === 1 ? 2 : 1);
         syncToPeer();
       }
@@ -3255,6 +3365,8 @@ function handleIncomingPacket(topic, payloadBuf) {
           joinRetryTimer = null;
           appendChatMessage("match", { sys: true, text: `Connected vs ${filterChatText(msg.payload.hostName || "Opponent")}!` });
         }
+        // The host is here and sent the game, so both seats are filled.
+        markPeerSeen();
         applySync(msg.payload);
       } else if (msg.type === "draw_offer") {
         if (confirm(`${opponentName} offers a draw. Accept?`)) {
@@ -3333,6 +3445,9 @@ function applySync(p) {
 
   updateChatHeaderAndControls();
   if (moveLog.length > prevLen && winner === 0) playSound("move");
+  if (isOnlineGame() && winner === 0 && !peerPresent) {
+    setBanner("Waiting for both players — clock paused.");
+  }
   startClockLoop();
   renderAll();
 }
@@ -3603,9 +3718,17 @@ function requestRematch() {
   } else if (mode === "bot") {
     startLocalBot();
   } else if (mode === "host") {
+    if (!peerPresent) {
+      setBanner("Opponent is not in the room yet. The clock waits for them.");
+      return;
+    }
     initMatch(gameType, baseTime, opponentName, opponentEloVal, mySide === 1 ? 2 : 1);
     syncToPeer();
   } else if (mode === "guest") {
+    if (!peerPresent) {
+      setBanner("Host is not in the room. The clock waits for them.");
+      return;
+    }
     sendRoomMsg({ type: "rematch" });
   }
 }
@@ -3626,8 +3749,10 @@ function updateClockUI() {
   topEl.textContent = formatClock(view.top);
   botEl.textContent = formatClock(view.bottom);
 
-  topEl.className = "timer" + (winner === 0 && turn === view.topSide ? " active" : "") + (view.top <= 10 && baseTime > 0 ? " low" : "");
-  botEl.className = "timer" + (winner === 0 && turn === view.bottomSide ? " active" : "") + (view.bottom <= 10 && baseTime > 0 ? " low" : "");
+  // No clock is "active" while an online room waits for the second player.
+  const showActive = winner === 0 && (!isOnlineGame() || peerPresent);
+  topEl.className = "timer" + (showActive && turn === view.topSide ? " active" : "") + (view.top <= 10 && baseTime > 0 ? " low" : "");
+  botEl.className = "timer" + (showActive && turn === view.bottomSide ? " active" : "") + (view.bottom <= 10 && baseTime > 0 ? " low" : "");
 }
 
 function updateCapturedUI() {
