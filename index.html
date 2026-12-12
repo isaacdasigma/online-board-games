@@ -854,6 +854,7 @@
 
 <!-- Version the logic file, so a new page never runs with an old cached copy. Bump v= when it changes. -->
 <script src="js/board-logic.js?v=2"></script>
+<script src="js/stats.js?v=1"></script>
 <script>
 // ==========================================
 // 0. SECRET OP ADMIN PASSWORD (CHANGE THIS!)
@@ -2352,6 +2353,8 @@ function selectGame(g) {
 // ==========================================
 function initMatch(gType, tSec, oppName, oppElo, side, botTitleOverride = null, botEloOverride = null) {
   currentMatchId++;
+  // Count a real game start. The automatic game on page load is skipped inside stats.js.
+  if (window.BoardHubStats) BoardHubStats.countGame();
   sfCallback = null;
   pendingPicoReq = null;
   gameType = gType;
@@ -3643,7 +3646,8 @@ startLocalBot();
 </script>
 <footer style="max-width:860px;text-align:center;color:#64748b;font-size:12px;padding:16px 16px 28px;line-height:1.5;">
   <strong>BoardHub Arena</strong> — Free online Chess, Checkers, and Connect 4.<br>
-  <strong>Privacy & Rules:</strong> No tracking cookies are used; stats and themes are saved locally on your device. Chat messages and leaderboard stats are public—please keep chat respectful and never share personal information.
+  <strong>Privacy & Rules:</strong> No tracking cookies are used. Page views and games played are counted by an anonymous public counter (no cookies, no personal data); themes are saved locally on your device. Chat messages and leaderboard stats are public—please keep chat respectful and never share personal information.
+  <span id="statsLine" style="display:block;min-height:1.5em;margin-top:8px;font-variant-numeric:tabular-nums;"></span>
 </footer>
 </body>
 </html>

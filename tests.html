@@ -666,6 +666,9 @@ const tests = [
     if (run("typeof chess") === "object") break;
     await sleep(250);
   }
+  // Keep the public game counter clean: test matches are not real games.
+  // Set after the app frame has really loaded, because a new document clears this flag.
+  run("window.__bhStatsOff = true");
   check("the app loads inside the test frame", run("typeof chess") === "object");
   check("the app uses the shared board logic", run("typeof BoardHubLogic") === "object");
 
