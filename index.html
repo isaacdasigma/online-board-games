@@ -2270,7 +2270,330 @@ function fxCrit(seed) {
   return isCapture ? "CRITICAL on " + lastSan : "no capture, so " + stamp;
 }
 
-function applyFunEffect(cmd, byName, pick) {
+/* ---- ADMIN BOARD ACTIONS ---- */
+/* The anime commands may change the position. Hard rules, checked on every
+   change: never touch a king, never leave a side without a king, never put a
+   pawn on rank 1 or 8, never create a position chess.js rejects, and drop any
+   single change that would break the position. */
+
+const BOARD_COMMANDS = ["hollowpurple", "deltarune", "check", "spare", "gaster", "domain", "crit", "menu"];
+
+let adminDestroyed = []; // pieces removed by admin commands: {square, type, color}
+
+function adminPieceName(type) {
+  return { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" }[type] || "piece";
+}
+
+function adminColourName(color) {
+  return color === "w" ? "white" : "black";
+}
+
+function adminFenGrid(fen) {
+  const rows = String(fen).split(" ")[0].split("/");
+  const grid = [];
+  for (let r = 0; r < 8; r++) {
+    const row = [];
+    const src = rows[r] || "8";
+    for (let i = 0; i < src.length; i++) {
+      const ch = src.charAt(i);
+      if (ch >= "1" && ch <= "8") {
+        for (let k = 0; k < Number(ch); k++) row.push("");
+      } else {
+        row.push(ch);
+      }
+    }
+    while (row.length < 8) row.push("");
+    grid.push(row.slice(0, 8));
+  }
+  return grid;
+}
+
+function adminFenPack(parts, grid) {
+  const packed = grid.map(function (row) {
+    let s = "";
+    let empty = 0;
+    for (let j = 0; j < 8; j++) {
+      const ch = row[j];
+      if (!ch) { empty += 1; continue; }
+      if (empty) { s += empty; empty = 0; }
+      s += ch;
+    }
+    if (empty) s += empty;
+    return s || "8";
+  });
+  return [packed.join("/")].concat(parts.slice(1)).join(" ");
+}
+
+function adminFenPieces(fen) {
+  const out = [];
+  const rows = String(fen).split(" ")[0].split("/");
+  for (let r = 0; r < 8; r++) {
+    const src = rows[r] || "8";
+    let file = 0;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src.charAt(i);
+      if (ch >= "1" && ch <= "8") { file += Number(ch); continue; }
+      if (file > 7) break;
+      out.push({
+        square: "abcdefgh".charAt(file) + (8 - r),
+        type: ch.toLowerCase(),
+        color: ch === ch.toUpperCase() ? "w" : "b"
+      });
+      file += 1;
+    }
+  }
+  return out;
+}
+
+/* Put a piece on a square, or clear the square when piece is null. */
+function adminFenWithSquare(fen, square, piece) {
+  const parts = String(fen).split(" ");
+  const file = "abcdefgh".indexOf(String(square).charAt(0));
+  const rank = Number(String(square).charAt(1));
+  if (file < 0 || !(rank >= 1 && rank <= 8)) return null;
+  const grid = adminFenGrid(fen);
+  grid[8 - rank][file] = piece ? (piece.color === "w" ? String(piece.type).toUpperCase() : String(piece.type)) : "";
+  return adminFenPack(parts, grid);
+}
+
+/* Castling rights drop away when the king or that rook is gone. */
+function adminFixCastling(fen) {
+  const parts = String(fen).split(" ");
+  const grid = adminFenGrid(fen);
+  const has = function (square, ch) {
+    const f = "abcdefgh".indexOf(square.charAt(0));
+    const r = 8 - Number(square.charAt(1));
+    return grid[r] && grid[r][f] === ch;
+  };
+  const old = parts[2] || "-";
+  let rights = "";
+  if (old.indexOf("K") > -1 && has("e1", "K") && has("h1", "R")) rights += "K";
+  if (old.indexOf("Q") > -1 && has("e1", "K") && has("a1", "R")) rights += "Q";
+  if (old.indexOf("k") > -1 && has("e8", "k") && has("h8", "r")) rights += "k";
+  if (old.indexOf("q") > -1 && has("e8", "k") && has("a8", "r")) rights += "q";
+  parts[2] = rights || "-";
+  parts[3] = "-"; // drop en passant rights: never needed, keeps the position simple
+  return parts.join(" ");
+}
+
+/* A position is usable only when both kings exist, no pawn sits on rank 1 or 8,
+   chess.js accepts it unchanged, and the side that is not to move is not in check. */
+function adminFenValid(fen) {
+  const parts = String(fen || "").split(" ");
+  if (parts.length < 4) return false;
+  let kings = 0;
+  for (const p of adminFenPieces(fen)) {
+    if (p.type === "p" && (p.square.charAt(1) === "1" || p.square.charAt(1) === "8")) return false;
+    if (p.type === "k") kings += 1;
+  }
+  if (kings !== 2) return false;
+  try {
+    const test = new Chess(fen);
+    if (test.fen().split(" ")[0] !== parts[0]) return false;
+  } catch (e) {
+    return false;
+  }
+  const flipped = [parts[0], parts[1] === "w" ? "b" : "w", "-", "-", "0", "1"].join(" ");
+  try {
+    if (new Chess(flipped).in_check()) return false;
+  } catch (e) {
+    return false;
+  }
+  return true;
+}
+
+/* Load the new position, clear stale dots, and end the game the normal way if
+   the new position has no legal move left. The clocks are never touched. */
+function adminApplyFen(fen) {
+  chess.load(fen);
+  selected = null;
+  legalTargets = [];
+  lastMove = null;
+  renderAll();
+  if (winner === 0 && chess.game_over()) {
+    if (chess.in_checkmate()) finishMatch(chess.turn() === "w" ? 2 : 1, "by checkmate");
+    else finishMatch(3, "by draw");
+  }
+  syncToPeer();
+  if (mode === "bot" && winner === 0 && getCurrentTurn() === 2) {
+    const mId = currentMatchId;
+    setTimeout(function () { runBotTurn(2, mId); }, 300);
+  }
+}
+
+/* Remove pieces one by one. A piece stays when taking it would break the position. */
+function adminRemovePieces(candidates) {
+  let fen = chess.fen();
+  const removed = [];
+  for (const c of candidates) {
+    if (!c || c.type === "k") continue; // rule 1: a king is never removed
+    const cut = adminFenWithSquare(fen, c.square, null);
+    if (!cut) continue;
+    const next = adminFixCastling(cut);
+    if (!adminFenValid(next)) continue; // drop this one change, keep going
+    fen = next;
+    removed.push(c);
+  }
+  if (!removed.length) return { changed: false, removed: [] };
+  adminApplyFen(fen);
+  return { changed: true, removed: removed };
+}
+
+function adminCount(n, one, many) {
+  return n + " " + (n === 1 ? one : many);
+}
+
+function adminHollowPurple() {
+  const targets = adminFenPieces(chess.fen()).filter(function (p) {
+    return p.type !== "k" && (p.square.charAt(1) === "4" || p.square.charAt(1) === "5");
+  });
+  if (!targets.length) return "found nothing on rows 4 and 5 to destroy";
+  const res = adminRemovePieces(targets);
+  if (!res.changed) return "could not clear rows 4 and 5 without breaking the position";
+  res.removed.forEach(function (p) { adminDestroyed.push(p); });
+  return "destroyed " + adminCount(res.removed.length, "piece", "pieces") + " on rows 4 and 5";
+}
+
+function adminPawnStorm() {
+  const targets = adminFenPieces(chess.fen()).filter(function (p) { return p.type === "p"; });
+  if (!targets.length) return "found no pawns to storm";
+  const res = adminRemovePieces(targets);
+  if (!res.changed) return "could not take the pawns without breaking the position";
+  res.removed.forEach(function (p) { adminDestroyed.push(p); });
+  return "destroyed " + adminCount(res.removed.length, "pawn", "pawns") + " in a pawn storm";
+}
+
+function adminCritHit(seed) {
+  if (!moveLog.length) return "found no last move to hit";
+  // The target is a piece of the side that did NOT just move, so the side to move now.
+  const colour = getCurrentTurn() === 1 ? "w" : "b";
+  const enemies = adminFenPieces(chess.fen()).filter(function (p) { return p.color === colour && p.type !== "k"; });
+  if (!enemies.length) return "found no enemy piece to hit";
+  const target = enemies[Math.floor(seed * enemies.length) % enemies.length];
+  const res = adminRemovePieces([target]);
+  if (!res.changed) return "missed the " + adminColourName(target.color) + " " + adminPieceName(target.type) + " on " + target.square;
+  adminDestroyed.push(target);
+  return "destroyed the " + adminColourName(target.color) + " " + adminPieceName(target.type) + " on " + target.square + " with a critical hit";
+}
+
+/* Enemy pieces that attack a square. Uses chess.js move generation from a copy
+   of the position with the attacker to move. */
+function adminAttackers(fen, targetSquare, attackerColour) {
+  const parts = String(fen).split(" ");
+  const flipped = [parts[0], attackerColour, "-", "-", "0", "1"].join(" ");
+  let board;
+  try { board = new Chess(flipped); } catch (e) { return []; }
+  const out = [];
+  for (const p of adminFenPieces(fen)) {
+    if (p.color !== attackerColour || p.type === "k") continue;
+    let moves = [];
+    try { moves = board.moves({ square: p.square, verbose: true }) || []; } catch (e) { moves = []; }
+    if (moves.some(function (m) { return m.to === targetSquare; })) out.push(p);
+  }
+  return out;
+}
+
+function adminCheckStrike(seed) {
+  if (gameType !== "chess" || !chess.in_check()) return "found nobody in check, so nothing was destroyed";
+  const kingSide = getCurrentTurn();
+  const kingColour = kingSide === 1 ? "w" : "b";
+  const king = adminFenPieces(chess.fen()).find(function (p) { return p.type === "k" && p.color === kingColour; });
+  if (!king) return "found nobody in check, so nothing was destroyed";
+  const checkers = adminAttackers(chess.fen(), king.square, kingSide === 1 ? "b" : "w");
+  if (!checkers.length) return "found nobody in check, so nothing was destroyed";
+  const target = checkers[Math.floor(seed * checkers.length) % checkers.length];
+  const res = adminRemovePieces([target]);
+  if (!res.changed) return "could not remove the checking " + adminPieceName(target.type) + " on " + target.square;
+  adminDestroyed.push(target);
+  return "destroyed the " + adminColourName(target.color) + " " + adminPieceName(target.type) + " on " + target.square + " that was giving check";
+}
+
+/* /deltarune: put one destroyed piece back on its own square, if that square is free. */
+function adminUnspare(seed) {
+  const list = adminDestroyed.slice();
+  if (!list.length) return "had nothing to spare";
+  const start = Math.floor(seed * list.length) % list.length;
+  for (let i = 0; i < list.length; i++) {
+    const p = list[(start + i) % list.length];
+    if (adminFenPieces(chess.fen()).some(function (x) { return x.square === p.square; })) continue;
+    if (p.type === "p" && (p.square.charAt(1) === "1" || p.square.charAt(1) === "8")) continue;
+    const put = adminFenWithSquare(chess.fen(), p.square, p);
+    if (!put) continue;
+    const next = adminFixCastling(put);
+    if (!adminFenValid(next)) continue;
+    adminApplyFen(next);
+    adminDestroyed.splice(adminDestroyed.indexOf(p), 1);
+    return "spared the " + adminColourName(p.color) + " " + adminPieceName(p.type) + " back onto " + p.square;
+  }
+  return "found no free square to spare a piece onto";
+}
+
+/* /spare: one pawn back on a free starting square (rank 2 for White, rank 7 for Black). */
+function adminRestorePawn(seed) {
+  const pieces = adminFenPieces(chess.fen());
+  const options = [];
+  for (const colour of ["w", "b"]) {
+    const rank = colour === "w" ? "2" : "7";
+    const have = pieces.filter(function (p) { return p.type === "p" && p.color === colour; }).length;
+    if (have >= 8) continue;
+    for (let f = 0; f < 8; f++) {
+      const square = "abcdefgh".charAt(f) + rank;
+      if (pieces.some(function (p) { return p.square === square; })) continue;
+      options.push({ square: square, type: "p", color: colour });
+    }
+  }
+  if (!options.length) return "found no free starting square for a pawn";
+  const pick = options[Math.floor(seed * options.length) % options.length];
+  const put = adminFenWithSquare(chess.fen(), pick.square, pick);
+  const next = put ? adminFixCastling(put) : null;
+  if (!next || !adminFenValid(next)) return "could not place a pawn without breaking the position";
+  adminApplyFen(next);
+  return "restored a " + adminColourName(pick.color) + " pawn on " + pick.square;
+}
+
+/* /gaster: a small glitch. It takes one pawn of the side to move. */
+function adminGasterGlitch(seed) {
+  const colour = getCurrentTurn() === 1 ? "w" : "b";
+  const pawns = adminFenPieces(chess.fen()).filter(function (p) { return p.type === "p" && p.color === colour; });
+  if (!pawns.length) return "glitched, but found no pawn to take";
+  const target = pawns[Math.floor(seed * pawns.length) % pawns.length];
+  const res = adminRemovePieces([target]);
+  if (!res.changed) return "glitched and changed nothing";
+  adminDestroyed.push(target);
+  return "glitched away the " + adminColourName(target.color) + " pawn on " + target.square;
+}
+
+/* The board part of a fun command. Returns a short line for the arena chat. */
+function funBoardAction(cmd, byName, pick) {
+  const seed = typeof pick === "number" && isFinite(pick) ? Math.abs(pick) % 1 : 0.5;
+  if (cmd === "menu") return "saved the game and left the board alone";
+  if (gameType !== "chess") return "changed nothing on the board";
+  if (winner !== 0) return "was too late: the game is over";
+  if (cmd === "hollowpurple") return adminHollowPurple();
+  if (cmd === "domain") return adminPawnStorm();
+  if (cmd === "crit") return adminCritHit(seed);
+  if (cmd === "check") return adminCheckStrike(seed);
+  if (cmd === "deltarune") return adminUnspare(seed);
+  if (cmd === "spare") return adminRestorePawn(seed);
+  if (cmd === "gaster") return adminGasterGlitch(seed);
+  return "changed nothing on the board";
+}
+
+const FUN_ANIME_COMMANDS = ["hollowpurple", "deltarune", "check", "spare", "gaster", "domain", "crit", "menu"];
+
+function funDrawEffect(cmd, seed) {
+  if (cmd === "hollowpurple") return fxHollowPurple();
+  if (cmd === "deltarune") return fxDeltarune(seed);
+  if (cmd === "check") return fxCheckBox(seed < 0.5 ? playerName : (opponentName || "the opponent"), seed);
+  if (cmd === "spare") return fxSpare();
+  if (cmd === "gaster") return fxGaster(seed);
+  if (cmd === "domain") return fxDomain(pickFrom(FUN_DOMAIN_NAMES, seed));
+  if (cmd === "crit") return fxCrit(seed);
+  if (cmd === "menu") return fxMenu();
+  return null;
+}
+
+function applyFunEffect(cmd, byName, pick, detail) {
   const who = filterChatText(String(byName || "Admin")).slice(0, 16);
   const seed = typeof pick === "number" && isFinite(pick) ? pick : 0.5;
   if (cmd === "party") {
@@ -2292,31 +2615,9 @@ function applyFunEffect(cmd, byName, pick) {
     funAnnounce(`[ADMIN FUN] ${who} added a dramatic zoom on the last move. Cosmetics only.`);
   } else if (cmd === "drama") {
     funAnnounce(`[ADMIN FUN] ${who} commentary: ${dramaticCommentaryLine()} (cosmetics only)`);
-  } else if (cmd === "hollowpurple") {
-    fxHollowPurple();
-    funAnnounce(`[ADMIN FUN] ${who}: HOLLOW PURPLE. Screen effect only - same pieces, same clocks, same result.`);
-  } else if (cmd === "deltarune") {
-    fxDeltarune(seed);
-    funAnnounce(`[ADMIN FUN] ${who} opened a Deltarune box. Click it to continue. Cosmetics only.`);
-  } else if (cmd === "check") {
-    const target = seed < 0.5 ? playerName : (opponentName || "the opponent");
-    fxCheckBox(target, seed);
-    funAnnounce(`[ADMIN FUN] ${who} used CHECK on ${filterChatText(target).slice(0, 16)}. Cosmetics only - no information about hidden moves.`);
-  } else if (cmd === "spare") {
-    fxSpare();
-    funAnnounce(`[ADMIN FUN] ${who} spared the pawn. Text only - nothing changed on the board.`);
-  } else if (cmd === "gaster") {
-    fxGaster(seed);
-    funAnnounce(`[ADMIN FUN] ${who} opened something that is not there. (cosmetic only)`);
-  } else if (cmd === "domain") {
-    fxDomain(pickFrom(FUN_DOMAIN_NAMES, seed));
-    funAnnounce(`[ADMIN FUN] ${who} opened a domain. Screen effect only - the position is unchanged.`);
-  } else if (cmd === "crit") {
-    const result = fxCrit(seed);
-    funAnnounce(`[ADMIN FUN] ${who} hit the last move: ${result}. Cosmetics only.`);
-  } else if (cmd === "menu") {
-    fxMenu();
-    funAnnounce(`[ADMIN FUN] ${who} opened the pause menu. It does nothing. Click to close.`);
+  } else if (FUN_ANIME_COMMANDS.indexOf(cmd) > -1) {
+    funDrawEffect(cmd, seed);
+    funAnnounce(`[ADMIN FUN] ${who}: /${cmd} ${detail || "changed nothing on the board"}. Clocks keep running.`);
   } else {
     funAnnounce(`[ADMIN FUN] Unknown fun command "${cmd}". Type /help.`);
     return false;
@@ -2327,9 +2628,17 @@ function applyFunEffect(cmd, byName, pick) {
 function runFunCommand(cmd) {
   // One random pick, sent with the command, so both screens show the same line.
   const pick = Math.random();
-  const applied = applyFunEffect(cmd, playerName, pick);
-  if (applied && (mode === "host" || mode === "guest") && roomTopic) {
-    sendRoomMsg({ type: "fun", cmd, by: playerName, pick: pick });
+  const online = (mode === "host" || mode === "guest") && roomTopic;
+  const needsBoard = BOARD_COMMANDS.indexOf(cmd) > -1;
+  if (online && mode === "guest" && needsBoard) {
+    // The host owns the position: ask it to change the board and to announce.
+    sendRoomMsg({ type: "fun_board", cmd: cmd, by: playerName, pick: pick });
+    return true;
+  }
+  const detail = needsBoard ? funBoardAction(cmd, playerName, pick) : "";
+  const applied = applyFunEffect(cmd, playerName, pick, detail);
+  if (applied && online) {
+    sendRoomMsg({ type: "fun", cmd: cmd, by: playerName, pick: pick, detail: detail });
   }
   return applied;
 }
@@ -2368,7 +2677,7 @@ function handleSlashCommand(raw) {
     });
     appendChatMessage(activeChatTab, {
       sys: true,
-      text: "Fun commands (cosmetic only, they never change the game): " + FUN_HELP_LIST
+      text: "Fun commands (OP only; the anime ones change the board, the others are cosmetic): " + FUN_HELP_LIST
     });
   } else if (FUN_COMMANDS.indexOf(cmd.slice(1)) > -1) {
     runFunCommand(cmd.slice(1));
@@ -2749,6 +3058,7 @@ function initMatch(gType, tSec, oppName, oppElo, side, botTitleOverride = null, 
   if (window.BoardHubStats) BoardHubStats.countGame();
   sfCallback = null;
   pendingPicoReq = null;
+  adminDestroyed = []; // a new game starts with nothing to spare
   gameType = gType;
   selectedGame = gType;
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -3625,7 +3935,17 @@ function handleIncomingPacket(topic, payloadBuf) {
     }
     // Admin fun command from the other player: cosmetic only.
     if (msg.type === "fun" && msg.cmd) {
-      applyFunEffect(String(msg.cmd), String(msg.by || "Admin").slice(0, 16), Number(msg.pick));
+      applyFunEffect(String(msg.cmd), String(msg.by || "Admin").slice(0, 16), Number(msg.pick), msg.detail ? String(msg.detail).slice(0, 140) : "");
+      return;
+    }
+    // A guest admin asked for a board change: only the host changes the position.
+    if (msg.type === "fun_board" && msg.cmd && mode === "host") {
+      const cmd = String(msg.cmd);
+      const by = String(msg.by || "Admin").slice(0, 16);
+      const pick = Number(msg.pick);
+      const detail = funBoardAction(cmd, by, pick);
+      applyFunEffect(cmd, by, pick, detail);
+      sendRoomMsg({ type: "fun", cmd: cmd, by: by, pick: pick, detail: detail });
       return;
     }
 

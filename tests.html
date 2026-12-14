@@ -104,6 +104,7 @@ function reset(fen, side, opts) {
     isOpAdmin = ${o.admin ? "true" : "false"};
     setPartyTheme(false);
     confettiArmed = false;
+    adminDestroyed = [];
     renderAll();
     return chess.fen();
   })()`);
@@ -634,24 +635,31 @@ const tests = [
     }
     eq("the refused commands change nothing", gameFingerprint(), before);
 
-    // 2. The admin can use each one, and none of them touches the game.
+    // 2. The admin can use each one. The board may change, but never illegally.
     reset(CASTLE_FEN, 2, { admin: true });
-    const start = gameFingerprint();
     for (const cmd of NEW_FUN) {
       const name = cmd.slice(1);
       run("fxClearAll()");
+      const clocksBefore = run("JSON.stringify(clocks)");
+      const turnBefore = run("getCurrentTurn()");
       run(`handleSlashCommand(${JSON.stringify(cmd)})`);
       const s = state();
       check(`${cmd} draws its effect over the board`, s.fx.indexOf(name) > -1, JSON.stringify(s.fx));
       check(`${cmd} announces itself in the chat`, s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
-      eq(`${cmd} does not change the game`, gameFingerprint(), start);
+      eq(`${cmd} keeps both kings on the board`, run("adminFenPieces(chess.fen()).filter(function (p) { return p.type === 'k'; }).length"), 2);
+      check(`${cmd} never puts a pawn on rank 1 or 8`, run("adminFenPieces(chess.fen()).every(function (p) { return p.type !== 'p' || (p.square.charAt(1) !== '1' && p.square.charAt(1) !== '8'); })"));
+      check(`${cmd} leaves a position chess.js accepts`, run("(function () { try { new Chess(chess.fen()); return true; } catch (e) { return false; } })()"));
+      eq(`${cmd} does not touch the clocks`, run("JSON.stringify(clocks)"), clocksBefore);
+      eq(`${cmd} does not change whose turn it is`, run("getCurrentTurn()"), turnBefore);
     }
     run("fxClearAll()");
+    const start = gameFingerprint();
 
     check("effects are drawn over the board only", run("document.getElementById('fxLayer').parentNode.classList.contains('board-frame')"));
     eq("the effect layer never catches board clicks", run("getComputedStyle(document.getElementById('fxLayer')).pointerEvents"), "none");
 
     // 3. Hollow Purple: orb, beam, flash, name, then the board is back.
+    reset("4k3/8/8/3q4/3P4/8/8/4K2R w - - 0 1", 1, { admin: true });
     run("handleSlashCommand('/hollowpurple')");
     const hp = JSON.parse(run(`JSON.stringify({
       orb: Boolean(document.querySelector('#fxLayer [data-fx="hollowpurple"] .fx-hp-orb')),
@@ -663,10 +671,10 @@ const tests = [
     check("Hollow Purple fires a beam", hp.beam);
     check("Hollow Purple flashes the whole board", hp.flash);
     eq("Hollow Purple shows its name", hp.label, "HOLLOW PURPLE");
-    eq("Hollow Purple leaves the game alone", gameFingerprint(), start);
+    eq("Hollow Purple clears rows 4 and 5", run("chess.fen()"), "4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+    check("Hollow Purple says what it destroyed", state().lastChat.indexOf("destroyed 2 pieces on rows 4 and 5") > -1, state().lastChat);
     await sleep(3300);
     eq("Hollow Purple fades out by itself", state().fx, []);
-    eq("the board is unchanged after Hollow Purple", gameFingerprint(), start);
     eq("the board still shows all 64 squares after Hollow Purple", run("document.querySelectorAll('#board .sq').length"), 64);
 
     // 4. Deltarune dialog: black box, white border, monospace, click to advance.
@@ -757,6 +765,7 @@ const tests = [
     run("fxClearAll()");
 
     // 9. Menu: silly options, closes on a click, changes nothing.
+    const menuBefore = gameFingerprint();
     run("handleSlashCommand('/menu')");
     const mn = JSON.parse(run(`(function () {
       var panel = document.querySelector('#fxLayer [data-fx="menu"] .fx-menu-panel');
@@ -766,7 +775,7 @@ const tests = [
     })()`));
     check("/menu lists Continue, Save and Quit", mn.text.indexOf("Continue") > -1 && mn.text.indexOf("Save") > -1 && mn.text.indexOf("Quit") > -1, mn.text);
     check("/menu closes on a click", mn.gone);
-    eq("/menu changed nothing", gameFingerprint(), start);
+    eq("/menu changed nothing", gameFingerprint(), menuBefore);
 
     // 10. Crit: CRITICAL only when the last move was a capture.
     reset("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2", 2, { admin: true });
@@ -775,7 +784,7 @@ const tests = [
     run("handleSlashCommand('/crit')");
     eq("/crit stamps CRITICAL on a capture", run("(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-stamp') || {}).textContent"), "CRITICAL");
     check("/crit draws a slash", run("Boolean(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-slash'))"));
-    eq("/crit does not change the last move", run("chess.history().join(',')"), "dxe4");
+    eq("/crit keeps the move log", run("moveLog[moveLog.length - 1]"), "dxe4");
 
     reset(START_AFTER_E4, 2, { admin: true });
     click("d7");
@@ -783,7 +792,7 @@ const tests = [
     run("fxClearAll(); handleSlashCommand('/crit')");
     const quiet = run("(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-stamp') || {}).textContent");
     check("/crit does not stamp CRITICAL without a capture", quiet && quiet !== "CRITICAL", quiet);
-    eq("/crit does not change the last move either", run("chess.history().join(',')"), "d6");
+    eq("/crit keeps the move log on a quiet move too", run("moveLog[moveLog.length - 1]"), "d6");
     run("fxClearAll()");
 
     // 11. /help lists the new commands but keeps the easter egg hidden.
@@ -811,6 +820,143 @@ const tests = [
     check("the mirror carries the same random pick", typeof mirrored.pick === "number", JSON.stringify(mirrored));
     run("fxClearAll()");
     eq("nothing is left on the screen at the end", state().fx, []);
+  },
+
+  async function adminBoardActions() {
+    const pieces = () => JSON.parse(run("JSON.stringify(adminFenPieces(chess.fen()))"));
+    const count = (type, colour) => pieces().filter(p => p.type === type && (!colour || p.color === colour)).length;
+    const others = (colour) => pieces().filter(p => p.color === colour && p.type !== "k").length;
+
+    // /hollowpurple: rows 4 and 5, kings never.
+    reset("4k3/8/8/3q4/3P4/8/8/4K2R w - - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/hollowpurple')");
+    eq("/hollowpurple clears rank 4 and rank 5", run("chess.fen()"), "4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+    check("/hollowpurple says what it destroyed", state().lastChat.indexOf("destroyed 2 pieces on rows 4 and 5") > -1, state().lastChat);
+    eq("/hollowpurple keeps both kings", count("k"), 2);
+
+    reset("8/8/8/4k3/4P3/8/8/4K3 w - - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/hollowpurple')");
+    eq("/hollowpurple never destroys a king on row 5", run("chess.fen()"), "8/8/8/4k3/8/8/8/4K3 w - - 0 1");
+    eq("/hollowpurple still destroys the pawn on row 4", count("p"), 0);
+
+    // /domain: every pawn of both colours, nothing else.
+    reset("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/domain')");
+    eq("/domain destroys every pawn", run("chess.fen()"), "rnbqkbnr/8/8/8/8/8/8/RNBQKBNR w KQkq - 0 1");
+    eq("/domain leaves no pawn behind", count("p"), 0);
+    check("/domain says how many pawns it took", state().lastChat.indexOf("destroyed 16 pawns") > -1, state().lastChat);
+
+    // The game is still playable after a destroy, for both colours.
+    click("b1");
+    check("a knight still shows legal moves after /domain", state().targets.length >= 2, JSON.stringify(state().targets));
+    click("c3");
+    eq("a legal move still works after /domain", state().log, "Nc3");
+    eq("the turn passes normally after /domain", state().turn, "b");
+    eq("black can still move after /domain", run("executeMove({ from: 'b8', to: 'c6' }, 2, false)"), true);
+    eq("the black move is in the log", state().log, "Nc3,Nc6");
+
+    // /crit: one enemy piece of the side that did not just move.
+    reset("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2", 2, { admin: true });
+    click("d5");
+    click("e4");
+    const whiteBefore = others("w");
+    run("handleSlashCommand('/crit')");
+    eq("/crit destroys one white piece", others("w"), whiteBefore - 1);
+    eq("/crit keeps both kings", count("k"), 2);
+    check("/crit says what it hit", state().lastChat.indexOf("critical hit") > -1, state().lastChat);
+
+    // /check: the piece giving check goes, nothing else.
+    reset("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", 1, { admin: true });
+    check("the test position really is check", run("chess.in_check()"));
+    run("handleSlashCommand('/check')");
+    eq("/check destroys the checking rook", run("chess.fen()"), "4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+    check("/check says what it destroyed", state().lastChat.indexOf("giving check") > -1, state().lastChat);
+
+    reset("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 1, { admin: true });
+    const quietFen = run("chess.fen()");
+    run("handleSlashCommand('/check')");
+    eq("/check leaves the board alone when nobody is in check", run("chess.fen()"), quietFen);
+    check("/check says there was no target", state().lastChat.indexOf("found nobody in check") > -1, state().lastChat);
+
+    // /deltarune: one destroyed piece back on its own square.
+    reset("4k3/8/8/3q4/3P4/8/8/4K2R w - - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/hollowpurple')");
+    eq("two pieces are gone before /deltarune", run("adminDestroyed.length"), 2);
+    eq("three pieces are left before /deltarune", run("adminFenPieces(chess.fen()).length"), 3);
+    run("handleSlashCommand('/deltarune')");
+    eq("/deltarune puts one piece back", run("adminFenPieces(chess.fen()).length"), 4);
+    check("/deltarune says what it spared", state().lastChat.indexOf("spared the") > -1, state().lastChat);
+    eq("/deltarune keeps both kings", count("k"), 2);
+
+    // /spare: one pawn on a free starting square.
+    reset("rnbqkbnr/pppppppp/8/8/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/spare')");
+    eq("/spare restores a pawn on the free starting square", run("chess.fen()"), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    check("/spare says where the pawn went", state().lastChat.indexOf("restored a white pawn on e2") > -1, state().lastChat);
+
+    reset("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 1, { admin: true });
+    const fullFen = run("chess.fen()");
+    run("handleSlashCommand('/spare')");
+    eq("/spare does nothing when every starting square is taken", run("chess.fen()"), fullFen);
+
+    // /menu: the panel only, no board change.
+    reset("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 1, { admin: true });
+    const menuFen = run("chess.fen()");
+    run("handleSlashCommand('/menu')");
+    eq("/menu leaves the board alone", run("chess.fen()"), menuFen);
+    check("/menu still shows the panel", state().fx.indexOf("menu") > -1, JSON.stringify(state().fx));
+
+    // /gaster: one pawn of the side to move.
+    reset("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 1, { admin: true });
+    run("handleSlashCommand('/gaster')");
+    eq("/gaster takes one pawn of the side to move", count("p", "w"), 7);
+    eq("/gaster keeps the other side's pawns", count("p", "b"), 8);
+    eq("/gaster keeps both kings", count("k"), 2);
+
+    // A position with no legal move ends the game the normal way.
+    reset("4k3/8/8/8/8/8/8/4K2R w - - 0 1", 1, { admin: true });
+    run("adminApplyFen('7k/5Q2/8/8/8/8/8/6K1 b - - 0 1')");
+    eq("a stalemate position ends the game as a draw", state().winner, 3);
+    eq("the stalemate reason is a draw", state().endReason, "by draw");
+
+    reset("4k3/8/8/8/8/8/8/4K2R w - - 0 1", 1, { admin: true });
+    run("adminApplyFen('7k/6Q1/6K1/8/8/8/8/8 b - - 0 1')");
+    eq("a checkmate position ends the game as a win", state().winner, 1);
+    eq("the checkmate reason is checkmate", state().endReason, "by checkmate");
+
+    // A guest admin asks the host; it never changes the board by itself.
+    reset("4k3/8/8/3q4/3P4/8/8/4K2R w - - 0 1", 2, { admin: true });
+    const guestFen = run("chess.fen()");
+    const guestSent = JSON.parse(run(`(function () {
+      var got = null;
+      var original = sendRoomMsg;
+      window.sendRoomMsg = function (m) { got = m; };
+      mode = 'guest'; roomTopic = 'boardhub/v1/room/test';
+      runFunCommand('hollowpurple');
+      window.sendRoomMsg = original;
+      mode = 'bot'; roomTopic = '';
+      return JSON.stringify(got || {});
+    })()`));
+    eq("a guest admin asks the host to change the board", guestSent.type, "fun_board");
+    eq("the guest board does not change by itself", run("chess.fen()"), guestFen);
+
+    // The host changes the board and mirrors the result.
+    reset("4k3/8/8/3q4/3P4/8/8/4K2R w - - 0 1", 1, { admin: true });
+    const hostSent = JSON.parse(run(`(function () {
+      var got = null;
+      var original = sendRoomMsg;
+      window.sendRoomMsg = function (m) { got = m; };
+      mode = 'host'; roomTopic = 'boardhub/v1/room/test';
+      runFunCommand('hollowpurple');
+      window.sendRoomMsg = original;
+      mode = 'bot'; roomTopic = '';
+      return JSON.stringify(got || {});
+    })()`));
+    eq("the host changes the board", run("chess.fen()"), "4k3/8/8/8/8/8/8/4K2R w - - 0 1");
+    eq("the host mirrors the command", hostSent.type, "fun");
+    check("the mirror message says what was destroyed", String(hostSent.detail || "").indexOf("destroyed 2 pieces") > -1, JSON.stringify(hostSent));
+
+    run("fxClearAll()");
   },
 
   async function otherGamesStillWork() {
