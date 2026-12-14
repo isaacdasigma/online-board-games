@@ -129,6 +129,7 @@ function state() {
     topActive: document.getElementById("topClock").classList.contains("active"),
     bottomActive: document.getElementById("botClock").classList.contains("active"),
     checkSquares: document.querySelectorAll("#board .sq.check").length,
+    fx: Array.prototype.slice.call(document.querySelectorAll("#fxLayer [data-fx]")).map(function (el) { return el.getAttribute("data-fx"); }),
     lastChat: (function () {
       var list = chatHistory[activeChatTab] || [];
       var last = list[list.length - 1];
@@ -618,6 +619,198 @@ const tests = [
     eq("/drama does not change the game", gameFingerprint(), before);
 
     eq("fun commands never changed the move order", run("getCurrentTurn()"), 2);
+  },
+
+  async function funCommandsAnime() {
+    const NEW_FUN = ["/hollowpurple", "/deltarune", "/check", "/spare", "/domain", "/crit", "/menu", "/gaster"];
+
+    // 1. A normal player is refused every new command.
+    reset(CASTLE_FEN, 2, { admin: false });
+    const before = gameFingerprint();
+    for (const cmd of NEW_FUN) {
+      run(`handleSlashCommand(${JSON.stringify(cmd)})`);
+      const s = state();
+      check(`a normal player cannot use ${cmd}`, s.fx.length === 0 && s.lastChat.indexOf("locked") > -1, s.lastChat);
+    }
+    eq("the refused commands change nothing", gameFingerprint(), before);
+
+    // 2. The admin can use each one, and none of them touches the game.
+    reset(CASTLE_FEN, 2, { admin: true });
+    const start = gameFingerprint();
+    for (const cmd of NEW_FUN) {
+      const name = cmd.slice(1);
+      run("fxClearAll()");
+      run(`handleSlashCommand(${JSON.stringify(cmd)})`);
+      const s = state();
+      check(`${cmd} draws its effect over the board`, s.fx.indexOf(name) > -1, JSON.stringify(s.fx));
+      check(`${cmd} announces itself in the chat`, s.lastChat.indexOf("[ADMIN FUN]") === 0, s.lastChat);
+      eq(`${cmd} does not change the game`, gameFingerprint(), start);
+    }
+    run("fxClearAll()");
+
+    check("effects are drawn over the board only", run("document.getElementById('fxLayer').parentNode.classList.contains('board-frame')"));
+    eq("the effect layer never catches board clicks", run("getComputedStyle(document.getElementById('fxLayer')).pointerEvents"), "none");
+
+    // 3. Hollow Purple: orb, beam, flash, name, then the board is back.
+    run("handleSlashCommand('/hollowpurple')");
+    const hp = JSON.parse(run(`JSON.stringify({
+      orb: Boolean(document.querySelector('#fxLayer [data-fx="hollowpurple"] .fx-hp-orb')),
+      beam: Boolean(document.querySelector('#fxLayer [data-fx="hollowpurple"] .fx-hp-beam')),
+      flash: Boolean(document.querySelector('#fxLayer [data-fx="hollowpurple"] .fx-hp-flash')),
+      label: (document.querySelector('#fxLayer [data-fx="hollowpurple"] .fx-hp-label') || {}).textContent || ''
+    })`));
+    check("Hollow Purple charges an orb", hp.orb);
+    check("Hollow Purple fires a beam", hp.beam);
+    check("Hollow Purple flashes the whole board", hp.flash);
+    eq("Hollow Purple shows its name", hp.label, "HOLLOW PURPLE");
+    eq("Hollow Purple leaves the game alone", gameFingerprint(), start);
+    await sleep(3300);
+    eq("Hollow Purple fades out by itself", state().fx, []);
+    eq("the board is unchanged after Hollow Purple", gameFingerprint(), start);
+    eq("the board still shows all 64 squares after Hollow Purple", run("document.querySelectorAll('#board .sq').length"), 64);
+
+    // 4. Deltarune dialog: black box, white border, monospace, click to advance.
+    run("fxClearAll(); applyFunEffect('deltarune', 'Isaac', 0)");
+    const dr = JSON.parse(run(`(function () {
+      var box = document.querySelector('#fxLayer [data-fx="deltarune"] .fx-dr-box');
+      var first = box.textContent;
+      box.click();
+      var second = box.textContent;
+      box.click();
+      var third = box.textContent;
+      box.click();
+      return JSON.stringify({
+        first: first, second: second, third: third,
+        gone: !document.querySelector('#fxLayer [data-fx="deltarune"]')
+      });
+    })()`));
+    // The test frame is 1 pixel wide, so read the declared CSS, not the used style.
+    const drCss = JSON.parse(run(`(function () {
+      var out = {};
+      for (var i = 0; i < document.styleSheets.length; i++) {
+        var rules;
+        try { rules = document.styleSheets[i].cssRules; } catch (e) { continue; }
+        for (var j = 0; j < rules.length; j++) {
+          if (rules[j].selectorText === '.fx-dr-box') {
+            var st = rules[j].style;
+            out.bg = st.backgroundColor;
+            out.border = st.borderTopColor || st.borderColor;
+            out.borderWidth = st.borderTopWidth;
+            out.font = st.fontFamily;
+          }
+        }
+      }
+      return JSON.stringify(out);
+    })()`));
+    check("the Deltarune box shows the sins line", dr.first.indexOf("sins crawling on your back") > -1, dr.first);
+    check("the Deltarune box is black", drCss.bg === "rgb(0, 0, 0)", drCss.bg);
+    check("the Deltarune box has a white border", drCss.border === "rgb(255, 255, 255)" && drCss.borderWidth === "4px", drCss.border + " " + drCss.borderWidth);
+    check("the Deltarune box uses a monospace font", /mono/i.test(String(drCss.font)), drCss.font);
+    check("the Deltarune box advances on a click", dr.second !== dr.first && dr.third !== dr.second);
+    check("the Deltarune box closes on the last click", dr.gone);
+
+    // 5. CHECK: a named player and a joke stat block, same line for the same pick.
+    run("fxClearAll(); applyFunEffect('check', 'Isaac', 0.42)");
+    const chk = JSON.parse(run(`JSON.stringify({
+      text: document.querySelector('#fxLayer [data-fx="check"]').textContent,
+      twice: (function () {
+        var a = document.querySelector('#fxLayer [data-fx="check"]').textContent;
+        fxClearAll();
+        applyFunEffect('check', 'Isaac', 0.42);
+        return a === document.querySelector('#fxLayer [data-fx="check"]').textContent;
+      })(),
+      closes: (function () {
+        document.querySelector('#fxLayer [data-fx="check"] .fx-dr-box').click();
+        return !document.querySelector('#fxLayer [data-fx="check"]');
+      })()
+    })`));
+    check("/check shows an ATK and DEF stat block", chk.text.indexOf("ATK") > -1 && chk.text.indexOf("DEF") > -1, chk.text);
+    const nameNow = String(run("playerName"));
+    check("/check names a player", nameNow.length > 0 && chk.text.indexOf(nameNow) > -1, chk.text);
+    check("/check picks the same line for the same random value", chk.twice);
+    check("/check closes on a click", chk.closes);
+
+    // 6. SPARE: the yellow SOUL line.
+    run("fxClearAll(); handleSlashCommand('/spare')");
+    const spare = run("(document.querySelector('#fxLayer [data-fx=\"spare\"]') || {}).textContent || ''");
+    check("/spare shows the spare line", spare.indexOf("You spared the pawn.") > -1, spare);
+    eq("/spare shows a yellow SOUL", run("getComputedStyle(document.querySelector('#fxLayer [data-fx=\"spare\"] .fx-dr-soul')).color"), "rgb(253, 224, 71)");
+
+    // 7. Domain: dark field, vignette, domain name.
+    run("fxClearAll(); applyFunEffect('domain', 'Isaac', 0)");
+    const dm = JSON.parse(run(`JSON.stringify({
+      text: document.querySelector('#fxLayer [data-fx="domain"]').textContent,
+      field: Boolean(document.querySelector('#fxLayer [data-fx="domain"] .fx-domain-field')),
+      vignette: Boolean(document.querySelector('#fxLayer [data-fx="domain"] .fx-domain-vignette'))
+    })`));
+    check("/domain says Domain Expansion", dm.text.indexOf("Domain Expansion") > -1, dm.text);
+    check("/domain names the domain", dm.text.indexOf("PAWN STORM") > -1, dm.text);
+    check("/domain adds a dark field and a vignette", dm.field && dm.vignette);
+
+    // 8. Gaster: glitch text that appears and vanishes, hidden from /help.
+    run("fxClearAll(); handleSlashCommand('/gaster')");
+    const ga = JSON.parse(run(`JSON.stringify({
+      fx: Boolean(document.querySelector('#fxLayer [data-fx="gaster"]')),
+      text: (document.querySelector('#fxLayer [data-fx="gaster"] .fx-gaster') || {}).textContent || ''
+    })`));
+    check("/gaster shows glitch text", ga.fx && ga.text.length > 4, ga.text);
+    run("fxClearAll()");
+
+    // 9. Menu: silly options, closes on a click, changes nothing.
+    run("handleSlashCommand('/menu')");
+    const mn = JSON.parse(run(`(function () {
+      var panel = document.querySelector('#fxLayer [data-fx="menu"] .fx-menu-panel');
+      var text = panel.textContent;
+      panel.click();
+      return JSON.stringify({ text: text, gone: !document.querySelector('#fxLayer [data-fx="menu"]') });
+    })()`));
+    check("/menu lists Continue, Save and Quit", mn.text.indexOf("Continue") > -1 && mn.text.indexOf("Save") > -1 && mn.text.indexOf("Quit") > -1, mn.text);
+    check("/menu closes on a click", mn.gone);
+    eq("/menu changed nothing", gameFingerprint(), start);
+
+    // 10. Crit: CRITICAL only when the last move was a capture.
+    reset("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2", 2, { admin: true });
+    click("d5");
+    click("e4");
+    run("handleSlashCommand('/crit')");
+    eq("/crit stamps CRITICAL on a capture", run("(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-stamp') || {}).textContent"), "CRITICAL");
+    check("/crit draws a slash", run("Boolean(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-slash'))"));
+    eq("/crit does not change the last move", run("chess.history().join(',')"), "dxe4");
+
+    reset(START_AFTER_E4, 2, { admin: true });
+    click("d7");
+    click("d6");
+    run("fxClearAll(); handleSlashCommand('/crit')");
+    const quiet = run("(document.querySelector('#fxLayer [data-fx=\"crit\"] .fx-crit-stamp') || {}).textContent");
+    check("/crit does not stamp CRITICAL without a capture", quiet && quiet !== "CRITICAL", quiet);
+    eq("/crit does not change the last move either", run("chess.history().join(',')"), "d6");
+    run("fxClearAll()");
+
+    // 11. /help lists the new commands but keeps the easter egg hidden.
+    run("chatHistory[activeChatTab] = []; handleSlashCommand('/help')");
+    const helpJoined = JSON.parse(run("JSON.stringify(chatHistory[activeChatTab].map(function (m) { return m.text; }))")).join(" | ");
+    for (const c of ["/hollowpurple", "/deltarune", "/check", "/spare", "/domain", "/crit", "/menu"]) {
+      check(`/help lists ${c}`, helpJoined.indexOf(c) > -1, helpJoined.slice(0, 160));
+    }
+    check("/help keeps /gaster hidden", helpJoined.indexOf("/gaster") === -1);
+
+    // 12. The mirror message carries the pick, so both screens show the same line.
+    const mirrored = JSON.parse(run(`(function () {
+      var sent = null;
+      var original = sendRoomMsg;
+      window.sendRoomMsg = function (msg) { sent = msg; };
+      mode = 'host';
+      roomTopic = 'boardhub/v1/room/test';
+      runFunCommand('check');
+      window.sendRoomMsg = original;
+      mode = 'bot';
+      roomTopic = '';
+      return JSON.stringify(sent || {});
+    })()`));
+    check("the fun command is mirrored to the other player", mirrored.type === "fun" && mirrored.cmd === "check", JSON.stringify(mirrored));
+    check("the mirror carries the same random pick", typeof mirrored.pick === "number", JSON.stringify(mirrored));
+    run("fxClearAll()");
+    eq("nothing is left on the screen at the end", state().fx, []);
   },
 
   async function otherGamesStillWork() {

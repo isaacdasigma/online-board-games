@@ -630,9 +630,161 @@
       0% { transform: translateY(0) rotate(0deg); opacity: 1; }
       100% { transform: translateY(105vh) rotate(720deg); opacity: 0.85; }
     }
+    /* ADMIN FUN 2: anime and videogame effects. Screen only - never the game. */
+    #fxLayer {
+      position: absolute; inset: 0; z-index: 8; pointer-events: none;
+      overflow: hidden; border-radius: 14px;
+    }
+    .fx { position: absolute; inset: 0; }
+    .fx-hp-orb {
+      position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #faf5ff 10%, #c084fc 45%, rgba(88, 28, 135, 0) 72%);
+      box-shadow: 0 0 60px 18px rgba(168, 85, 247, 0.75);
+      animation: bh-hp-charge 1.15s ease-in forwards;
+    }
+    @keyframes bh-hp-charge {
+      0% { transform: scale(0.4); opacity: 0.25; }
+      70% { transform: scale(10); opacity: 1; }
+      100% { transform: scale(13); opacity: 0.95; }
+    }
+    .fx-hp-beam {
+      position: absolute; left: -20%; top: 50%; width: 140%; height: 26%;
+      transform: translateY(-50%) scaleX(0); transform-origin: left center;
+      background: linear-gradient(90deg, rgba(245, 243, 255, 0) 0%, rgba(216, 180, 254, 0.85) 30%, #ede9fe 50%, rgba(216, 180, 254, 0.85) 70%, rgba(245, 243, 255, 0) 100%);
+      filter: drop-shadow(0 0 18px #a855f7);
+      animation: bh-hp-beam 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) 1.1s forwards;
+    }
+    @keyframes bh-hp-beam {
+      0% { transform: translateY(-50%) scaleX(0); opacity: 0.2; }
+      60% { transform: translateY(-50%) scaleX(1); opacity: 1; }
+      100% { transform: translateY(-50%) scaleX(1); opacity: 0; }
+    }
+    .fx-hp-flash {
+      position: absolute; inset: 0;
+      background: radial-gradient(circle at 50% 50%, rgba(245, 243, 255, 0.98) 0%, rgba(192, 132, 252, 0.95) 40%, rgba(88, 28, 135, 0.96) 75%, rgba(24, 4, 44, 0.98) 100%);
+      opacity: 0; animation: bh-hp-flash 1.35s ease-in-out 1.45s forwards;
+    }
+    @keyframes bh-hp-flash {
+      0% { opacity: 0; }
+      12% { opacity: 1; }
+      62% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    .fx-hp-label {
+      position: absolute; left: 0; right: 0; bottom: 16%; text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(13px, 3.4vw, 22px); font-weight: 800; letter-spacing: 0.28em;
+      color: #faf5ff; text-shadow: 0 0 14px #7e22ce, 0 0 30px #a855f7;
+      opacity: 0; animation: bh-hp-label 2.6s ease 0.25s forwards;
+    }
+    @keyframes bh-hp-label {
+      0% { opacity: 0; transform: translateY(8px); }
+      20% { opacity: 1; transform: translateY(0); }
+      75% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    .fx-domain-field {
+      position: absolute; inset: 0;
+      background: radial-gradient(circle at 50% 42%, rgba(126, 34, 206, 0.7) 0%, rgba(3, 7, 18, 0.94) 58%, #000000 100%);
+      opacity: 0; transform: scale(1.12); animation: bh-domain-field 2.6s ease-in-out forwards;
+    }
+    @keyframes bh-domain-field {
+      0% { opacity: 0; transform: scale(1.12); }
+      14% { opacity: 1; transform: scale(1); }
+      72% { opacity: 1; }
+      100% { opacity: 0; transform: scale(1.04); }
+    }
+    .fx-domain-vignette {
+      position: absolute; inset: 0;
+      box-shadow: inset 0 0 90px 30px rgba(0, 0, 0, 0.95);
+      animation: bh-domain-vignette 2.6s ease-out forwards;
+    }
+    @keyframes bh-domain-vignette {
+      0% { opacity: 0; } 12% { opacity: 1; } 40% { opacity: 0.35; } 55% { opacity: 1; } 100% { opacity: 0; }
+    }
+    .fx-domain-text {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 0 10%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #f8fafc; text-transform: uppercase;
+      opacity: 0; animation: bh-domain-text 2.6s ease forwards;
+    }
+    .fx-domain-text .dm-1 { font-size: clamp(9px, 2.2vw, 13px); letter-spacing: 0.3em; opacity: 0.85; }
+    .fx-domain-text .dm-2 {
+      font-size: clamp(15px, 4vw, 26px); font-weight: 800; letter-spacing: 0.12em;
+      text-shadow: 0 0 16px #a855f7, 0 0 34px #7e22ce;
+    }
+    @keyframes bh-domain-text { 0% { opacity: 0; } 16% { opacity: 1; } 72% { opacity: 1; } 100% { opacity: 0; } }
+    .fx-dr-box {
+      position: absolute; left: 5%; right: 5%; bottom: 5%;
+      background: #000000; border: 4px solid #ffffff; border-radius: 2px;
+      padding: 10px 12px; pointer-events: auto; cursor: pointer;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #ffffff; font-size: clamp(10px, 2.6vw, 14px); line-height: 1.55;
+      animation: bh-dr-in 0.18s ease-out;
+    }
+    @keyframes bh-dr-in { 0% { opacity: 0; transform: translateY(6px); } 100% { opacity: 1; transform: translateY(0); } }
+    .fx-dr-hint { margin-top: 6px; font-size: 0.8em; opacity: 0.6; }
+    .fx-dr-soul { color: #fde047; font-size: 1.3em; line-height: 1.2; }
+    .fx-menu-panel {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      min-width: 52%; background: rgba(2, 6, 23, 0.95); border: 2px solid #e2e8f0; border-radius: 10px;
+      padding: 14px 18px; pointer-events: auto; cursor: pointer;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #e2e8f0; font-size: clamp(10px, 2.5vw, 14px);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.7); animation: bh-dr-in 0.18s ease-out;
+    }
+    .fx-menu-panel .mn-title { font-weight: 800; letter-spacing: 0.2em; margin-bottom: 8px; }
+    .fx-menu-panel .mn-list { margin: 0; padding: 0; display: grid; gap: 4px; }
+    .fx-menu-panel .mn-item { opacity: 0.9; }
+    .fx-menu-panel .mn-note { margin-top: 8px; font-size: 0.85em; opacity: 0.6; }
+    .fx-crit-slash {
+      position: absolute; left: -30%; top: 50%; width: 160%; height: 10px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, #ffffff 40%, #f0abfc 55%, rgba(255, 255, 255, 0) 100%);
+      transform: rotate(-18deg) translateY(-50%); filter: drop-shadow(0 0 10px #f0abfc);
+      animation: bh-crit-slash 0.75s ease-out forwards;
+    }
+    @keyframes bh-crit-slash {
+      0% { opacity: 0; transform: rotate(-18deg) translateY(-50%) scaleX(0); }
+      35% { opacity: 1; transform: rotate(-18deg) translateY(-50%) scaleX(1); }
+      100% { opacity: 0; transform: rotate(-18deg) translateY(-50%) scaleX(1); }
+    }
+    .fx-crit-stamp {
+      position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) rotate(-9deg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 900; letter-spacing: 0.14em;
+      font-size: clamp(18px, 6vw, 40px); color: #fff1f2;
+      text-shadow: 0 0 18px #f43f5e, 2px 2px 0 #9f1239;
+      opacity: 0; animation: bh-crit-stamp 1.4s ease-out forwards;
+    }
+    @keyframes bh-crit-stamp {
+      0% { opacity: 0; transform: translate(-50%, -50%) rotate(-9deg) scale(1.8); }
+      18% { opacity: 1; transform: translate(-50%, -50%) rotate(-9deg) scale(1); }
+      70% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    .fx-gaster {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.82); padding: 0 8%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700; font-size: clamp(11px, 3vw, 18px); letter-spacing: 0.22em;
+      color: #f8fafc; text-align: center; white-space: pre-wrap;
+      animation: bh-gaster 1.7s steps(12, end) forwards;
+    }
+    @keyframes bh-gaster {
+      0% { opacity: 0; filter: blur(2px); }
+      20% { opacity: 1; filter: blur(0); }
+      55% { opacity: 0.35; } 65% { opacity: 1; } 80% { opacity: 0.2; }
+      100% { opacity: 0; }
+    }
     @media (prefers-reduced-motion: reduce) {
       #board.party .sq.light, #board.party .sq.dark,
       .board-frame.dramatic-zoom, .confetti-bit { animation: none !important; }
+      .fx-hp-orb, .fx-hp-beam, .fx-hp-flash, .fx-domain-field, .fx-domain-vignette,
+      .fx-crit-slash, .fx-gaster { animation: none !important; opacity: 0 !important; }
+      .fx-hp-label, .fx-domain-text, .fx-crit-stamp, .fx-dr-box, .fx-menu-panel {
+        animation: none !important; opacity: 1 !important;
+      }
     }
   </style>
 </head>
@@ -685,6 +837,7 @@
 
     <div class="board-frame">
       <div id="board"></div>
+      <div id="fxLayer" aria-hidden="true"></div>
       <div id="promoModal">
         <div class="promo-box" id="promoChoices"></div>
       </div>
@@ -1911,8 +2064,175 @@ function dramaticCommentaryLine() {
   return line.replace("{move}", lastSan);
 }
 
-function applyFunEffect(cmd, byName) {
+/* ---- ADMIN FUN 2: anime and videogame effects ---- */
+/* Every one of these draws over the board only. None of them touches the
+   position, the clocks, the move order or the result. Each one removes itself
+   after a few seconds, so an overlay can never trap a player. */
+
+const FUN_COMMANDS = [
+  "party", "confetti", "taunt", "honk", "zoom", "drama",
+  "hollowpurple", "deltarune", "check", "spare", "gaster", "domain", "crit", "menu"
+];
+
+// /gaster is an easter egg, so it is not in this list and not in /help.
+const FUN_HELP_LIST = "/party · /confetti · /taunt · /honk · /zoom · /drama · /hollowpurple · /deltarune · /check · /spare · /domain · /crit · /menu";
+
+const FUN_DELTARUNE_LINES = [
+  ["* You feel your sins crawling on your back.", "* The board is quiet. The pawns are not.", "* ... (click to continue)"],
+  ["* You check the opponent.", "* They check you back.", "* This is how it has always been."],
+  ["* Somewhere, a bone rattles.", "* Nobody has moved for three seconds.", "* That feels like a long time here."]
+];
+
+const FUN_CHECK_STATS = ["ATK 10  DEF 10", "ATK 12  DEF 8", "ATK 8  DEF 14", "ATK 99  DEF 1"];
+const FUN_CHECK_LINES = [
+  "smells like a chess player.",
+  "has read the rules. Twice.",
+  "has not blinked since move one.",
+  "is one en passant from greatness.",
+  "believes in the heart of the pieces.",
+  "wants to talk about the endgame."
+];
+const FUN_GASTER_LINES = ["☟ ENTRY NUMBER SEVENTEEN", "IT IS DARK IN HERE", "HELLO. I AM LOOKING FOR A PAWN.", "☟ DO YOU KNOW THE WAY?"];
+const FUN_DOMAIN_NAMES = ["PAWN STORM", "SIXTY FOUR MALEVOLENT SQUARES", "INFINITE ROOKS", "CHECKMATE CLOSURE"];
+
+function fxEsc(text) {
+  return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+function pickFrom(list, seed) {
+  const s = typeof seed === "number" && isFinite(seed) ? Math.abs(seed) % 1 : 0.5;
+  return list[Math.floor(s * list.length) % list.length];
+}
+
+function fxClearAll() {
+  const layer = document.getElementById("fxLayer");
+  if (layer) layer.innerHTML = "";
+}
+
+/* Show one effect. kind is the command name, ms is how long it may stay.
+   The layer itself never catches clicks, so the board stays usable. */
+function fxShow(kind, html, ms) {
+  const layer = document.getElementById("fxLayer");
+  if (!layer) return null;
+  const old = layer.querySelector('[data-fx="' + kind + '"]');
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+  const wrap = document.createElement("div");
+  wrap.className = "fx";
+  wrap.setAttribute("data-fx", kind);
+  wrap.innerHTML = html;
+  layer.appendChild(wrap);
+  const close = function () {
+    if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+  };
+  setTimeout(close, ms || 3000);
+  return wrap;
+}
+
+/* Let a player dismiss a dialog by clicking the dialog itself. */
+function fxClickToClose(wrap, selector) {
+  if (!wrap) return null;
+  const target = wrap.querySelector(selector || ".fx-dr-box, .fx-menu-panel");
+  if (target) {
+    target.addEventListener("click", function () {
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    });
+  }
+  return wrap;
+}
+
+function fxHollowPurple() {
+  return fxShow("hollowpurple",
+    '<div class="fx-hp-orb"></div>' +
+    '<div class="fx-hp-beam"></div>' +
+    '<div class="fx-hp-flash"></div>' +
+    '<div class="fx-hp-label">HOLLOW PURPLE</div>', 2900);
+}
+
+function fxDomain(name) {
+  return fxShow("domain",
+    '<div class="fx-domain-field"></div>' +
+    '<div class="fx-domain-vignette"></div>' +
+    '<div class="fx-domain-text"><div class="dm-1">Domain Expansion</div>' +
+    '<div class="dm-2">' + fxEsc(name) + '</div></div>', 2700);
+}
+
+function fxDeltarune(seed) {
+  const lines = pickFrom(FUN_DELTARUNE_LINES, seed);
+  const wrap = fxShow("deltarune",
+    '<div class="fx-dr-box"><div class="fx-dr-line"></div>' +
+    '<div class="fx-dr-hint">[ click to continue ]</div></div>', 6000);
+  if (!wrap) return null;
+  let idx = 0;
+  const lineEl = wrap.querySelector(".fx-dr-line");
+  const draw = function () {
+    if (lineEl) lineEl.textContent = lines[idx];
+  };
+  draw();
+  const box = wrap.querySelector(".fx-dr-box");
+  if (box) {
+    box.addEventListener("click", function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      idx += 1;
+      if (idx >= lines.length) {
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        return;
+      }
+      draw();
+    });
+  }
+  return wrap;
+}
+
+function fxCheckBox(name, seed) {
+  const stat = pickFrom(FUN_CHECK_STATS, seed);
+  const line = pickFrom(FUN_CHECK_LINES, seed * 7.13 + 0.07);
+  return fxClickToClose(fxShow("check",
+    '<div class="fx-dr-box"><div class="fx-dr-line">* ' + fxEsc(name) + '   LV 1<br>* ' +
+    fxEsc(stat) + '<br>* ' + fxEsc(line) + '</div>' +
+    '<div class="fx-dr-hint">[ click to close ]</div></div>', 5000));
+}
+
+function fxSpare() {
+  return fxClickToClose(fxShow("spare",
+    '<div class="fx-dr-box"><div class="fx-dr-soul">\u2665</div>' +
+    '<div class="fx-dr-line">* You spared the pawn.</div>' +
+    '<div class="fx-dr-hint">[ click to close ]</div></div>', 4500));
+}
+
+function fxGaster(seed) {
+  const base = pickFrom(FUN_GASTER_LINES, seed);
+  const junk = "\u2593\u2592\u2591\u25c6\u25c7\u25c8\u2715\u25c9";
+  let text = "";
+  for (let i = 0; i < base.length; i++) {
+    const ch = base.charAt(i);
+    text += ch === " " ? " " : (Math.random() < 0.2 ? junk.charAt(Math.floor(Math.random() * junk.length)) : ch);
+  }
+  return fxShow("gaster", '<div class="fx-gaster">' + fxEsc(text) + '</div>', 1800);
+}
+
+function fxMenu() {
+  return fxClickToClose(fxShow("menu",
+    '<div class="fx-menu-panel"><div class="mn-title">PAUSE</div>' +
+    '<div class="mn-list"><div class="mn-item">Continue</div>' +
+    '<div class="mn-item">Save</div><div class="mn-item">Quit</div></div>' +
+    '<div class="mn-note">Nothing happens. Click to close.</div></div>', 6000));
+}
+
+function fxCrit(seed) {
+  const lastSan = moveLog.length ? String(moveLog[moveLog.length - 1]) : "";
+  const isCapture = lastSan.indexOf("x") > -1;
+  const stamp = isCapture ? "CRITICAL" : pickFrom(["GLANCING BLOW", "NEAR MISS", "PARRY"], seed);
+  fxShow("crit",
+    '<div class="fx-crit-slash"></div>' +
+    '<div class="fx-crit-stamp">' + fxEsc(stamp) + '</div>', 1600);
+  return isCapture ? "CRITICAL on " + lastSan : "no capture, so " + stamp;
+}
+
+function applyFunEffect(cmd, byName, pick) {
   const who = filterChatText(String(byName || "Admin")).slice(0, 16);
+  const seed = typeof pick === "number" && isFinite(pick) ? pick : 0.5;
   if (cmd === "party") {
     const on = !partyThemeOn;
     setPartyTheme(on);
@@ -1932,6 +2252,31 @@ function applyFunEffect(cmd, byName) {
     funAnnounce(`[ADMIN FUN] ${who} added a dramatic zoom on the last move. Cosmetics only.`);
   } else if (cmd === "drama") {
     funAnnounce(`[ADMIN FUN] ${who} commentary: ${dramaticCommentaryLine()} (cosmetics only)`);
+  } else if (cmd === "hollowpurple") {
+    fxHollowPurple();
+    funAnnounce(`[ADMIN FUN] ${who}: HOLLOW PURPLE. Screen effect only - same pieces, same clocks, same result.`);
+  } else if (cmd === "deltarune") {
+    fxDeltarune(seed);
+    funAnnounce(`[ADMIN FUN] ${who} opened a Deltarune box. Click it to continue. Cosmetics only.`);
+  } else if (cmd === "check") {
+    const target = seed < 0.5 ? playerName : (opponentName || "the opponent");
+    fxCheckBox(target, seed);
+    funAnnounce(`[ADMIN FUN] ${who} used CHECK on ${filterChatText(target).slice(0, 16)}. Cosmetics only - no information about hidden moves.`);
+  } else if (cmd === "spare") {
+    fxSpare();
+    funAnnounce(`[ADMIN FUN] ${who} spared the pawn. Text only - nothing changed on the board.`);
+  } else if (cmd === "gaster") {
+    fxGaster(seed);
+    funAnnounce(`[ADMIN FUN] ${who} opened something that is not there. (cosmetic only)`);
+  } else if (cmd === "domain") {
+    fxDomain(pickFrom(FUN_DOMAIN_NAMES, seed));
+    funAnnounce(`[ADMIN FUN] ${who} opened a domain. Screen effect only - the position is unchanged.`);
+  } else if (cmd === "crit") {
+    const result = fxCrit(seed);
+    funAnnounce(`[ADMIN FUN] ${who} hit the last move: ${result}. Cosmetics only.`);
+  } else if (cmd === "menu") {
+    fxMenu();
+    funAnnounce(`[ADMIN FUN] ${who} opened the pause menu. It does nothing. Click to close.`);
   } else {
     funAnnounce(`[ADMIN FUN] Unknown fun command "${cmd}". Type /help.`);
     return false;
@@ -1940,10 +2285,13 @@ function applyFunEffect(cmd, byName) {
 }
 
 function runFunCommand(cmd) {
-  const applied = applyFunEffect(cmd, playerName);
+  // One random pick, sent with the command, so both screens show the same line.
+  const pick = Math.random();
+  const applied = applyFunEffect(cmd, playerName, pick);
   if (applied && (mode === "host" || mode === "guest") && roomTopic) {
-    sendRoomMsg({ type: "fun", cmd, by: playerName });
+    sendRoomMsg({ type: "fun", cmd, by: playerName, pick: pick });
   }
+  return applied;
 }
 
 function handleSlashCommand(raw) {
@@ -1980,9 +2328,9 @@ function handleSlashCommand(raw) {
     });
     appendChatMessage(activeChatTab, {
       sys: true,
-      text: "Fun commands (cosmetic only, they never change the game): /party · /confetti · /taunt · /honk · /zoom · /drama"
+      text: "Fun commands (cosmetic only, they never change the game): " + FUN_HELP_LIST
     });
-  } else if (cmd === "/party" || cmd === "/confetti" || cmd === "/taunt" || cmd === "/honk" || cmd === "/zoom" || cmd === "/drama") {
+  } else if (FUN_COMMANDS.indexOf(cmd.slice(1)) > -1) {
     runFunCommand(cmd.slice(1));
   } else if (cmd === "/gg") {
     if (mode === "spectate") {
@@ -2957,7 +3305,7 @@ function handleIncomingPacket(topic, payloadBuf) {
     }
     // Admin fun command from the other player: cosmetic only.
     if (msg.type === "fun" && msg.cmd) {
-      applyFunEffect(String(msg.cmd), String(msg.by || "Admin").slice(0, 16));
+      applyFunEffect(String(msg.cmd), String(msg.by || "Admin").slice(0, 16), Number(msg.pick));
       return;
     }
 
